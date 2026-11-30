@@ -452,7 +452,7 @@ def test_save_load_round_trip_preserves_state():
             assert abs(t["perf"] - perf) < 1e-9
         # The save document is plain JSON (Firestore/Supabase compatible shape).
         json.dumps(loaded)
-        assert loaded["version"] == 20  # v0.8.5 save format
+        assert loaded["version"] == 21  # v0.9.0 save format
         assert loaded["circuit"] == "Saudi Arabian Grand Prix"
         assert len(loaded["race_history"]) == 1
         assert loaded["race_history"][0]["circuit"] == "Bahrain Grand Prix"
@@ -2437,7 +2437,7 @@ def test_save_v5_migration_prefills_champion_history():
     with tempfile.TemporaryDirectory() as tmp:
         meta = save_career(career, "v5 test", tmp)
         loaded = load_save(tmp, meta["save_id"])
-        assert loaded["version"] == 20
+        assert loaded["version"] == 21
         assert len(loaded["champion_history"]) == 16
         assert loaded["champion_history"][0]["year"] == 2010
 
@@ -2550,15 +2550,15 @@ def test_v03_market_compact_no_rep_history_grid():
         proc.terminate()
 
 
-def test_health_reports_v085():
-    """The live version string is v0.8.5 everywhere it is shown."""
+def test_health_reports_v090():
+    """The live version string is v0.9.0 everywhere it is shown."""
     from fastapi.testclient import TestClient
     from server import app
     client = TestClient(app)
-    assert client.get("/api/health").json()["version"] == "v0.8.5"
+    assert client.get("/api/health").json()["version"] == "v0.9.0"
     html = client.get("/").text
-    assert "<title>F1 Team Manager Online — v0.8.5</title>" in html
-    assert "Online · v0.8.5 beta" in html
+    assert "<title>F1 Team Manager Online — v0.9.0</title>" in html
+    assert "Online · v0.9.0 beta" in html
 
 
 # ---------------------------------------------------------------------------
@@ -3175,7 +3175,7 @@ def test_save_v7_migration_and_season3_save_enters_winter_break():
     into the new 3-round winter-break flow with its last season
     reconstructed."""
     from f1.saves import SAVE_VERSION
-    assert SAVE_VERSION == 20
+    assert SAVE_VERSION == 21
     doc = {"version": 6, "phase": "round", "round": 3, "year": 2026,
            "teams": [{"id": "t1", "name": "McLaren", "points": 10}],
            "drivers": [{"id": "d1", "name": "Lando Norris", "status": "f1",
@@ -4978,7 +4978,7 @@ def test_migration_v8_to_v12():
     # A v9 save round-trips (migrating twice changes nothing), and a
     # v9 save carrying the removed research-cap fields loads without
     # them.
-    assert SAVE_VERSION == 20
+    assert SAVE_VERSION == 21
     migrated2 = migrate_save(json.loads(json.dumps(migrated)))
     assert team_by_name(migrated2, "McLaren")["relation_years"] == 2
     doc9 = json.loads(json.dumps(migrated))
@@ -5356,7 +5356,7 @@ def test_v080_donation_requests_removed():
          "target_team_id": "t-y", "amount": 2.0}]
     career2["version"] = 16
     migrated = migrate_save(career2)
-    assert migrated["version"] == 20
+    assert migrated["version"] == 21
     assert "donation_requests" not in migrated
 
 
@@ -6202,7 +6202,9 @@ def test_playwright_host_skip_hidden_from_non_host_v064():
 def test_playwright_finances_shows_net_per_race_v064():
     """v0.6.4 client half: in a real browser, the Finances tab
     shows one signed net figure ("Net per race: +$X.XXM") near the
-    top, with its breakdown."""
+    top, with its breakdown. v0.9.0 (3): the breakdown is a TABLE —
+    the post-season injection (EPSCI), the per-race gains (EPRG) and
+    the per-race losses (salaries, fines, assistant, interest)."""
     from playwright.sync_api import sync_playwright
 
     port, server, thread = _playwright_server()
@@ -6227,8 +6229,9 @@ def test_playwright_finances_shows_net_per_race_v064():
                 state="visible", timeout=10000)
             fin = page.inner_text("#finances-box")
             assert "Net per race:" in fin, fin
-            assert "per-race gains" in fin, fin
-            assert "salaries" in fin, fin
+            assert "Post-season injection (EPSCI)" in fin, fin
+            assert "Per-race gains (EPRG)" in fin, fin
+            assert "Salaries" in fin, fin
             browser.close()
         assert not errors, errors
     finally:
@@ -7339,7 +7342,7 @@ def test_v14_migration_adds_f2_tr_f1_tally_and_gender_fields():
     v0.7.1 F2 fields are dropped. The real Season 3 save loads with
     them (its file is never modified by loading it)."""
     from f1.saves import SAVE_VERSION, load_save, migrate_save
-    assert SAVE_VERSION == 20
+    assert SAVE_VERSION == 21
     career = game.build_new_career("Test", "Matthew")
     doc = json.loads(json.dumps(career))
     doc["version"] = 13
@@ -7620,14 +7623,14 @@ def test_v13_migration_backfills_2026_snapshot_relationships():
     real Season 3 save (v10) and the Season 4 Round 2 export (v12)
     migrate cleanly, and their files are never modified."""
     from f1.saves import SAVE_VERSION, load_save
-    assert SAVE_VERSION == 20
+    assert SAVE_VERSION == 21
     path = Path(__file__).parent.parent / "saves" / "matthew-max-wugynr-s3-complete.json"
     if not path.exists():
         pytest.skip("Season 3 save not present in this checkout")
     before = path.read_bytes()
     loaded = _load_s3_save()
     assert loaded is not None
-    assert loaded["version"] == 20
+    assert loaded["version"] == 21
     assert loaded["phase"] == "winter_break" and loaded["year"] == 2029
     snaps = {s["year"]: s for s in loaded["season_snapshots"]}
     assert {2026, 2027, 2028} <= set(snaps)
@@ -7658,7 +7661,7 @@ def test_v13_migration_backfills_2026_snapshot_relationships():
         before4 = path4.read_bytes()
         loaded4 = load_save(str(path4.parent), "matthew-max-wugynr-s4-round2")
         assert loaded4 is not None
-        assert loaded4["version"] == 20
+        assert loaded4["version"] == 21
         assert loaded4["year"] == 2029 and loaded4["round"] == 2
         assert loaded4["phase"] == "round"
         rb = team_by_name(loaded4, "Red Bull")
@@ -8136,12 +8139,17 @@ def test_v073_gender_field_and_page():
 def test_v073_custom_colours_exact_list():
     """v0.7.3 (9): the custom-team colour list is exactly the ten
     Matthew approved — orange, yellow, purple, pink kept; brown,
-    charcoal, lime, tan, deep magenta, olive new."""
+    charcoal, lime, tan, deep magenta, olive new. v0.9.0 (9): 5 MORE
+    (teal, lavender, peach, pale yellow, violet) — 15 total, all
+    unique vs each other, vs every grid team colour, and vs every
+    stored-team colour."""
     from f1.models import CUSTOM_COLOURS
     assert CUSTOM_COLOURS == ["#e67e22", "#f39c12", "#9b59b6", "#fd79a8",
                               "#8B4513", "#2D3436", "#7CB342", "#C3B091",
-                              "#AD1457", "#827717"]
-    assert len(set(CUSTOM_COLOURS)) == 10
+                              "#AD1457", "#827717",
+                              "#00B8A9", "#A29BFE", "#FAB1A0", "#FFEAA7",
+                              "#6C5CE7"]
+    assert len(set(CUSTOM_COLOURS)) == 15
 
 # ---------------------------------------------------------------------------
 # v0.7.4 — F2 T&R swap fix, Notes tab, cheats menu (perf / money /
@@ -8339,7 +8347,7 @@ def test_v074_notes_privacy_and_migration():
         t.pop("notes", None)
     career2["version"] = 14
     migrated = migrate_save(career2)
-    assert migrated["version"] == 20
+    assert migrated["version"] == 21
     assert all(t["notes"] == [] for t in migrated["teams"])
 
 
@@ -8918,7 +8926,7 @@ def test_v075_retirement_toggles_migration():
         d.pop("retire_at_season_end", None)
     career["version"] = 15
     migrated = migrate_save(career)
-    assert migrated["version"] == 20
+    assert migrated["version"] == 21
     assert migrated["custom_retirements"] is False
     assert all(d["retire_at_season_end"] is False
                for d in migrated["drivers"])
@@ -9902,7 +9910,7 @@ def test_v080_tab_groups_and_media_split_markup():
 
 def test_v080_s4_save_migrates_to_v20():
     """v0.8.0 (migration): the Season 4 Round 2 save (v12) migrates
-    to the current version (v20) with happiness neutral and loyalty
+    to the current version (v21) with happiness neutral and loyalty
     defaulted for every current relation — and the save file itself
     is never modified."""
     path = Path(__file__).parent.parent / "saves" / "matthew-max-wugynr-s4-round2.json"
@@ -9912,8 +9920,8 @@ def test_v080_s4_save_migrates_to_v20():
     career = load_save(str(path.parent), "matthew-max-wugynr-s4-round2")
     assert career is not None
     from f1.saves import SAVE_VERSION
-    assert SAVE_VERSION == 20
-    assert career["version"] == 20
+    assert SAVE_VERSION == 21
+    assert career["version"] == 21
     assert "donation_requests" not in career
     for key in ("meetings", "meeting_cooldowns", "media_rumours",
                 "driver_messages", "team_notices"):
@@ -10401,7 +10409,7 @@ def test_v081_transfers_structured_with_labels_and_migration():
     are wrapped (no label known) and junior-share payment lines are
     dropped. Save version 18."""
     from f1.saves import SAVE_VERSION, migrate_save
-    assert SAVE_VERSION == 20
+    assert SAVE_VERSION == 21
     # Live entries: dicts with labels.
     career = game.build_new_career("Test", "Matthew")
     game.log_transfer(career, "Test move in round 1")
@@ -10428,7 +10436,7 @@ def test_v081_transfers_structured_with_labels_and_migration():
         "Max Verstappen signed for Red Bull",
     ]
     migrated = migrate_save(doc)
-    assert migrated["version"] == 20
+    assert migrated["version"] == 21
     assert len(migrated["transfers"]) == 2
     assert all(isinstance(t, dict) for t in migrated["transfers"])
     assert migrated["transfers"][0]["text"].startswith("Lewis Hamilton")
@@ -10601,7 +10609,7 @@ def test_v082_celebration_never_saved(tmp_path):
     carries no celebration key, and an old doc carrying one migrates
     cleanly without it."""
     from f1.saves import SAVE_VERSION, load_save, migrate_save, save_career
-    assert SAVE_VERSION == 20
+    assert SAVE_VERSION == 21
     career = game.build_new_career("Test", "Matthew")
     career["celebration"] = {
         "year": 2026, "round": 11,
@@ -10612,7 +10620,7 @@ def test_v082_celebration_never_saved(tmp_path):
     with open(tmp_path / f"{meta['save_id']}.json", encoding="utf-8") as f:
         doc = json.load(f)
     assert "celebration" not in doc
-    assert doc["version"] == 20
+    assert doc["version"] == 21
     assert "celebration" not in load_save(str(tmp_path), meta["save_id"])
     doc["celebration"] = {"year": 2026, "round": 11,
                           "driver": None, "team": None}
@@ -10868,10 +10876,10 @@ def test_v082_music_playlist_data_shuffle_and_volume():
             # channel, with Brian Tyler's own upload as fallback.
             assert data["theme"]["fallbackId"] == "U4AfqxGJl00"
             pl = data["playlist"]
-            assert len(pl) == 15
+            assert len(pl) == 30  # v0.9.0 (10): the playlist doubles
             import re as _re
             ids = [t["id"] for t in pl]
-            assert len(set(ids)) == 15
+            assert len(set(ids)) == 30
             for t in pl:
                 assert t["title"] and t["artist"]
                 assert _re.fullmatch(r"[A-Za-z0-9_-]{11}", t["id"]), t
@@ -11242,17 +11250,17 @@ def test_v083_activity_once_per_season_per_team():
 
 
 def test_v083_activity_migration_v18_to_v20():
-    """A v18 save (no activities_used) migrates to v20 with every
+    """A v18 save (no activities_used) migrates to v21 with every
     team starting empty; a doc that already carries uses keeps them."""
     from f1.saves import SAVE_VERSION, migrate_save
-    assert SAVE_VERSION == 20
+    assert SAVE_VERSION == 21
     career = game.build_new_career("Test", "Matthew")
     doc = json.loads(json.dumps(career))
     for t in doc["teams"]:
         t.pop("activities_used", None)
     doc["version"] = 18
     migrated = migrate_save(doc)
-    assert migrated["version"] == 20
+    assert migrated["version"] == 21
     assert all(t.get("activities_used") == [] for t in migrated["teams"])
     doc["teams"][0]["activities_used"] = ["karting"]
     migrated = migrate_save(doc)
@@ -11294,16 +11302,16 @@ def test_v083_dominance_helpers_and_historic_colours():
                 const g = window.F1UI.dominanceGradient;
                 return [g(100, "#75F1D3"), g(10, "#75F1D3"),
                         g(62.5, "#D52F38")];
-            }""") == ["linear-gradient(90deg, #75F1D300, #75F1D317)", None,
-                      "linear-gradient(90deg, #D52F3800, #D52F380c)"]
+            }""") == ["linear-gradient(90deg, #75F1D300, #75F1D317), #161b22", None,
+                      "linear-gradient(90deg, #D52F3800, #D52F380c), #161b22"]
             assert page.evaluate("""() => {
                 const g = window.F1UI.dominanceMiddleGradient;
                 return [g("#D52F38", 100, 25, 100),
                         g("#D52F38", 62.5, 25, 100),
                         g("#D52F38", 10, 25, 100),
                         g(null, 100, 25, 100)];
-            }""") == ["linear-gradient(90deg, #D52F3800, #D52F3817, #D52F3800)",
-                      "linear-gradient(90deg, #D52F3800, #D52F380c, #D52F3800)",
+            }""") == ["linear-gradient(90deg, #D52F3800, #D52F3817, #D52F3800), #161b22",
+                      "linear-gradient(90deg, #D52F3800, #D52F380c, #D52F3800), #161b22",
                       None, None]
             assert page.evaluate("""() => window.F1UI.seasonFinalGaps({
                 drivers: [{points: 400}, {points: 320}],
@@ -11434,8 +11442,8 @@ def test_v084_single_gap_gradients_and_constructors_ramp():
                         g("#75F1D3", 62.5, 25, 100, "right"),
                         g("#75F1D3", 10, 25, 100, "right"),
                         g(null, 100, 25, 100, "right")];
-            }""") == ["linear-gradient(90deg, #75F1D300, #75F1D317)",
-                      "linear-gradient(90deg, #75F1D300, #75F1D30c)",
+            }""") == ["linear-gradient(90deg, #75F1D300, #75F1D317), #161b22",
+                      "linear-gradient(90deg, #75F1D300, #75F1D30c), #161b22",
                       None, None]
             # Constructors'-only gradient (results screens + GP
             # overlay): the colour on the right, fading to alpha 00
@@ -11444,7 +11452,7 @@ def test_v084_single_gap_gradients_and_constructors_ramp():
                 const g = window.F1UI.dominanceGradient;
                 return [g(100, "#75F1D3"), g(10, "#75F1D3"),
                         g(100, null)];
-            }""") == ["linear-gradient(90deg, #75F1D300, #75F1D317)",
+            }""") == ["linear-gradient(90deg, #75F1D300, #75F1D317), #161b22",
                       None, None]
             # Middle-out gradient (Race History year rows): full
             # intensity in the centre, fading to alpha 00 on both
@@ -11455,8 +11463,8 @@ def test_v084_single_gap_gradients_and_constructors_ramp():
                         g("#D52F38", 62.5, 25, 100),
                         g("#D52F38", 10, 25, 100),
                         g(null, 100, 25, 100)];
-            }""") == ["linear-gradient(90deg, #D52F3800, #D52F3817, #D52F3800)",
-                      "linear-gradient(90deg, #D52F3800, #D52F380c, #D52F3800)",
+            }""") == ["linear-gradient(90deg, #D52F3800, #D52F3817, #D52F3800), #161b22",
+                      "linear-gradient(90deg, #D52F3800, #D52F380c, #D52F3800), #161b22",
                       None, None]
             # Full-faint cover gradient: winner's colour from the left,
             # still at the old full level "2e" (the only gradient not
@@ -11465,8 +11473,8 @@ def test_v084_single_gap_gradients_and_constructors_ramp():
                 const g = window.F1UI.dominanceSideGradientFull;
                 return [g("#D52F38", "left"), g("#75F1D3", "right"),
                         g(null, "left")];
-            }""") == ["linear-gradient(90deg, #D52F382e, #D52F3800)",
-                      "linear-gradient(90deg, #75F1D300, #75F1D32e)",
+            }""") == ["linear-gradient(90deg, #D52F382e, #D52F3800), #161b22",
+                      "linear-gradient(90deg, #75F1D300, #75F1D32e), #161b22",
                       None]
             browser.close()
     finally:
@@ -11663,13 +11671,15 @@ def test_v083_history_tints_overlays_and_picker():
                 ".style.background")
             assert cell_r1_bg.startswith(
                 "linear-gradient(90deg, rgba(213, 47, 56, 0.18),")
-            assert "rgba(213, 47, 56, 0))" in cell_r1_bg  # Hamilton won R1
+            assert "rgba(213, 47, 56, 0)" in cell_r1_bg  # Hamilton won R1
+            assert "rgb(22, 27, 34)" in cell_r1_bg  # opaque #161b22 base
             cell_r5_bg = page.evaluate(
                 "document.querySelector('.hist-cell[data-gp=\"4\"]')"
                 ".style.background")
             assert cell_r5_bg.startswith(
                 "linear-gradient(90deg, rgba(117, 241, 211, 0.18),")
-            assert "rgba(117, 241, 211, 0))" in cell_r5_bg  # Russell won R5
+            assert "rgba(117, 241, 211, 0)" in cell_r5_bg  # Russell won R5
+            assert "rgb(22, 27, 34)" in cell_r5_bg  # opaque #161b22 base
             # GP overlay: R1's constructors' gap is below the start
             # (3 < 25) — no gradient.
             page.evaluate("() => { viewingGP = 0; openOverlay('gp', 'R1'); }")
@@ -11873,14 +11883,14 @@ def test_v085_server_music_state_and_skip_vote():
     # The queue is a permutation of the whole playlist.
     m = srv.room_music(room)
     assert sorted(m["queue"]) == sorted(t["id"] for t in srv.MUSIC_PLAYLIST)
-    assert len(m["queue"]) == 15
+    assert len(m["queue"]) == 30  # v0.9.0 (10): the playlist doubles
     # Advancing walks the whole queue, then reshuffles without
     # repeating the just-played song first.
     seen = [srv.music_current(room)["id"]]
-    for _ in range(14):
+    for _ in range(29):
         srv.music_advance(room)
         seen.append(srv.music_current(room)["id"])
-    assert len(set(seen)) == 15
+    assert len(set(seen)) == 30
     srv.music_advance(room)
     assert srv.music_current(room)["id"] != seen[-1]
     # Two humans: one vote opens the window, it does not skip.
@@ -11921,9 +11931,10 @@ def test_v085_server_music_state_and_skip_vote():
 
 
 def test_v085_server_playlist_matches_client():
-    """v0.8.5 (8): the server's playlist is the same 15 songs, in
+    """v0.8.5 (8): the server's playlist is the same songs, in
     the same order, as the client's MUSIC_PLAYLIST — a room and a
-    lobby can never disagree about which song a track id means."""
+    lobby can never disagree about which song a track id means.
+    v0.9.0 (10): the playlist doubles to 30 songs."""
     import re
     import server as srv
     html = (Path(__file__).parent.parent / "static" / "index.html").read_text()
@@ -11932,19 +11943,19 @@ def test_v085_server_playlist_matches_client():
     client = re.findall(
         r'\{ title: "(.*?)", artist: "(.*?)", id: "(.*?)", gain: ([\d.]+) \}',
         m.group(1))
-    assert len(client) == 15
+    assert len(client) == 30
     server = [(t["title"], t["artist"], t["id"], t["gain"])
               for t in srv.MUSIC_PLAYLIST]
     assert server == [(t, a, i, float(g)) for (t, a, i, g) in client]
-    assert len({t["id"] for t in srv.MUSIC_PLAYLIST}) == 15
+    assert len({t["id"] for t in srv.MUSIC_PLAYLIST}) == 30
 
 
 def test_v085_manager_assistant_migration_v19_to_v20():
-    """A v19 save (no manager_assistant) migrates to v20 with the
+    """A v19 save (no manager_assistant) migrates to v21 with the
     toggle OFF on every team; a doc that already carries it keeps
     its value. New careers start with it OFF."""
     from f1.saves import SAVE_VERSION, migrate_save
-    assert SAVE_VERSION == 20
+    assert SAVE_VERSION == 21
     career = game.build_new_career("Test", "Matthew")
     assert all(t.get("manager_assistant") is False for t in career["teams"])
     doc = json.loads(json.dumps(career))
@@ -11952,7 +11963,7 @@ def test_v085_manager_assistant_migration_v19_to_v20():
         t.pop("manager_assistant", None)
     doc["version"] = 19
     migrated = migrate_save(doc)
-    assert migrated["version"] == 20
+    assert migrated["version"] == 21
     assert all(t.get("manager_assistant") is False for t in migrated["teams"])
     doc["teams"][0]["manager_assistant"] = True
     migrated = migrate_save(doc)
@@ -12231,11 +12242,13 @@ def test_v085_dashboard_background_gradient_browser():
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             page.wait_for_timeout(500)
             # The layer shows McLaren papaya at the halved tint,
-            # fading to the base dark background.
+            # fading to the base dark background — v0.9.0 (2): the
+            # bottom stop is the lighter black #161b22 (the go-to
+            # shade everywhere now), not #0d1117.
             bg = page.evaluate(
                 "getComputedStyle(document.querySelector('#dash-bg')).backgroundImage")
             assert "239, 155, 51" in bg, bg  # McLaren #EF9B33
-            assert "13, 17, 23" in bg, bg  # base #0d1117
+            assert "22, 27, 34" in bg, bg  # base #161b22
             assert "0.09" in bg, bg  # alpha "17" (~9%)
             assert page.evaluate(
                 "document.querySelector('#dash-bg').classList.contains('hidden')") is False
@@ -12267,3 +12280,744 @@ def test_v085_dashboard_background_gradient_browser():
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+
+# ---------------------------------------------------------------------------
+# v0.9.0 — manager assistant payment fix, results transparency, finances
+# reorg, teams joining/leaving, custom team options, media coverage,
+# driver swap bug, parent forces junior lineup, custom colours,
+# 30-song playlist, leaving/joining consequences, cheats grid,
+# grid size, fresh song after a race weekend, F1 theme louder,
+# interest on negative balances.
+# ---------------------------------------------------------------------------
+
+def _v090_team(career, name):
+    return next(t for t in career["teams"] if t["name"] == name)
+
+
+def _v090_free_drivers(career, n=2):
+    return [d for d in career["drivers"] if d["status"] == "free"][:n]
+
+
+def test_v090_assistant_start_of_round_charge_and_no_double_charge():
+    """v0.9.0 (1): the assistant is charged $0.2M at the START of each
+    round while the toggle is on. Toggling it on mid-round charges
+    immediately for that round (no free tips by toggling off), and a
+    round is only ever paid for once, however the toggle flips. A
+    payment pop-up is queued at EVERY charge."""
+    career = two_human_career()
+    team = career["teams"][0]
+    team["ai_academy_signed"] = True
+    assert team["money"] == 10.0
+    # Toggle on mid-round R1 -> charges immediately, popup queued.
+    ok, why = game.set_manager_assistant(career, team["id"], True)
+    assert ok, why
+    assert team["money"] == pytest.approx(9.8)
+    assert team["assistant_paid_key"] == "2026R1"
+    assert len(career.get("pending_popups") or []) == 1
+    assert "charged" in career["pending_popups"][0]["message"]
+    # Toggle off and on again in the same round -> no double charge.
+    game.set_manager_assistant(career, team["id"], False)
+    ok, _ = game.set_manager_assistant(career, team["id"], True)
+    assert ok
+    assert team["money"] == pytest.approx(9.8)
+    assert len(career.get("pending_popups") or []) == 1
+    # The next round's start charges again (a second popup) — tested
+    # directly via open_new_round, not across a race (a race would
+    # let the assistant's academy step diverge the two careers' RNG
+    # and prize money, so an exact cross-career comparison is not
+    # meaningful here; the v0.8.5 cost test covers the exact $0.2M
+    # per race across a full round).
+    career["round"] = 2
+    game.open_new_round(career, rng=seeded(7))
+    assert team["money"] == pytest.approx(9.6)
+    assert team["assistant_paid_key"] == "2026R2"
+    assert len(career.get("pending_popups") or []) == 2
+
+
+def test_v090_assistant_unaffordable_goes_negative_and_auto_disables():
+    """v0.9.0 (1): a team that cannot afford the $0.2M is still
+    charged (money goes NEGATIVE — an explicit exception to the $0
+    money floor) and the toggle AUTO-DISABLES, with a note saying it
+    was disabled because the team could not afford it. When the
+    charge itself causes the negative balance, the debt warning is
+    folded into the SAME popup (one popup, not two)."""
+    career = two_human_career()
+    team = career["teams"][0]
+    team["money"] = 0.1
+    team["manager_assistant"] = True
+    career["round"] = 2
+    game.open_new_round(career, rng=seeded(3))
+    assert team["money"] == pytest.approx(-0.1)
+    assert team["manager_assistant"] is False
+    assert team["assistant_paid_key"] == "2026R2"
+    assert len(career.get("pending_popups") or []) == 1
+    popup = career["pending_popups"][0]
+    assert "DISABLED" in popup["message"]
+    assert "could not afford" in popup["message"]
+    assert "in debt" in popup["message"]
+
+
+def test_v090_assistant_toggle_on_in_winter_break_charges_next_round():
+    """v0.9.0 (1): toggling the assistant on during the winter break
+    does NOT charge immediately (there is no round to pay for) — the
+    next round-1 charge covers it."""
+    career = two_human_career()
+    team = career["teams"][0]
+    career["phase"] = "winter_break"
+    career["wb_round"] = 2
+    ok, why = game.set_manager_assistant(career, team["id"], True)
+    assert ok, why
+    assert team["money"] == 10.0
+    assert team.get("assistant_paid_key") is None
+    assert not career.get("pending_popups")
+
+
+def test_v090_debt_interest_charged_per_race_player_and_bot():
+    """v0.9.0 (18): a team in the negatives pays 5% of the debt per
+    race, charged in the money loop on the debt carried into the
+    weekend — the money goes more negative by the interest amount.
+    Bots pay it too."""
+    career = two_human_career()
+    team = _v090_team(career, "McLaren")
+    team["money"] = -10.0
+    control = two_human_career()
+    control_team = _v090_team(control, "McLaren")
+    control_team["money"] = 0.0
+    game.run_race_weekend(career, rng=seeded(5))
+    game.run_race_weekend(control, rng=seeded(5))
+    # Interest: 5% of the $10M debt carried into the weekend.
+    # (Look the teams up by NAME — the teams list is re-sorted into
+    # constructor order after each race, so teams[0] is the leader,
+    # not McLaren.)
+    team = _v090_team(career, "McLaren")
+    control_team = _v090_team(control, "McLaren")
+    assert team["debt_interest_last_race"] == pytest.approx(0.5)
+    # The debt team ends exactly $10.5M behind the control (the $10M
+    # debt + the $0.5M interest) — race income and salaries are
+    # identical in both careers.
+    assert (control_team["money"] - team["money"]) == pytest.approx(10.5)
+    # A BOT team pays interest too (5% of its weekend-start debt).
+    bot = _v090_team(career, "Cadillac")
+    bot["money"] = -50.0
+    game.complete_race_weekend(career, rng=seeded(6))
+    game.run_race_weekend(career, rng=seeded(7))
+    bot = _v090_team(career, "Cadillac")
+    assert bot["debt_interest_last_race"] == pytest.approx(2.5)
+
+
+def test_v090_debt_warning_once_per_stretch():
+    """v0.9.0 (18): the debt warning pop-up fires when the team's
+    balance FIRST goes negative in a stretch, and does not repeat
+    while the team stays negative. It fires again after the team
+    recovers and goes negative again."""
+    career = two_human_career()
+    team = career["teams"][0]
+    team["money"] = -10.0
+    game.run_race_weekend(career, rng=seeded(5))
+    assert team["in_debt"] is True
+    debt_popups = [p for p in (career.get("pending_popups") or [])
+                   if "in debt" in p["title"]]
+    assert len(debt_popups) == 1
+    # A second race, still negative -> no repeat.
+    game.complete_race_weekend(career, rng=seeded(6))
+    game.run_race_weekend(career, rng=seeded(7))
+    assert team["in_debt"] is True
+    debt_popups = [p for p in (career.get("pending_popups") or [])
+                   if "in debt" in p["title"]]
+    assert len(debt_popups) == 1
+    # Recover to positive, then go negative again (deep enough to
+    # end the race in debt) -> the warning fires a second time.
+    game.complete_race_weekend(career, rng=seeded(8))
+    team["money"] = 5.0
+    game.run_race_weekend(career, rng=seeded(9))
+    assert team["in_debt"] is False
+    game.complete_race_weekend(career, rng=seeded(10))
+    team["money"] = -12.0
+    game.run_race_weekend(career, rng=seeded(11))
+    assert team["in_debt"] is True
+    debt_popups = [p for p in (career.get("pending_popups") or [])
+                   if "in debt" in p["title"]]
+    assert len(debt_popups) == 2
+
+
+def test_v090_debt_interest_bot_avoids_going_negative():
+    """v0.9.0 (18): the BOT AI is aware of the interest — a bot in
+    debt does not sign a T&R driver (the ai_act gate refuses when in
+    debt), while the same bot with money DOES sign one. Its spending
+    plan counts the interest as a per-race charge."""
+    career = game.build_new_career("Test", "Matthew")
+    # Find a bot team whose season plan includes a T&R signing, and
+    # release its starting T&R drivers so the signing gate can fire
+    # (ai_act only signs when the team has no T&R driver yet).
+    team = next(t for t in career["teams"]
+                if game._ai_season_plan(career, t, "tr"))
+    for d in list(game.team_tr_drivers(career, team)):
+        team["money"] = 100.0  # the break fee is charged on release
+        ok, why = game.release_driver(career, team["id"], d["id"])
+        assert ok, why
+    assert not game.team_tr_drivers(career, team)
+    assert game.debt_interest_per_race(career, team) == 0.0
+    # In debt: the bot does NOT sign a T&R driver.
+    team["money"] = -5.0
+    assert game.debt_interest_per_race(career, team) == pytest.approx(0.25)
+    assert game.per_race_charges_total(career, team) >= 0.25
+    game.ai_act(career, team, rng=seeded(3))
+    assert not game.team_tr_drivers(career, team)
+    # Same bot, flush with money: it DOES sign a T&R driver.
+    team["money"] = 100.0
+    game.ai_act(career, team, rng=seeded(3))
+    assert len(game.team_tr_drivers(career, team)) == 1
+
+
+def test_v090_promote_swap_bug_regression():
+    """v0.9.0 (7): promoting a junior driver into Seat 1 while naming
+    a NON-occupant (the Seat 2 driver) as the swap partner used to
+    orphan the Seat 1 driver — they kept status 'f1' and a team_id
+    but had no seat, and Seat 2 was left empty. The swap partner is
+    now always the seat's occupant; naming anyone else is refused."""
+    career = game.build_new_career("Test", "Matthew")
+    parent = _v090_team(career, "Red Bull")
+    junior = game.junior_team_of(career, parent)
+    assert junior is not None
+    d1 = game.get_driver(career, parent["driver1_id"])
+    d2 = game.get_driver(career, parent["driver2_id"])
+    jd = game.get_driver(career, junior["driver1_id"])
+    # The old bug: naming the Seat 2 driver as the swap partner.
+    ok, why = game.promote_junior_driver(
+        career, parent["id"], jd["id"], ("seat", 1), swap_driver_id=d2["id"])
+    assert not ok
+    assert "Seat 1" in why
+    # Nobody moved, nobody orphaned.
+    assert game.get_driver(career, parent["driver1_id"])["id"] == d1["id"]
+    assert game.get_driver(career, parent["driver2_id"])["id"] == d2["id"]
+    assert game.get_driver(career, junior["driver1_id"])["id"] == jd["id"]
+    # The correct call (no swap partner — the server swaps with the
+    # seat's occupant) works and leaves every driver seated.
+    ok, why = game.promote_junior_driver(
+        career, parent["id"], jd["id"], ("seat", 1))
+    assert ok, why
+    assert game.get_driver(career, parent["driver1_id"])["id"] == jd["id"]
+    assert game.get_driver(career, junior["driver1_id"])["id"] == d1["id"]
+    assert game.get_driver(career, parent["driver2_id"])["id"] == d2["id"]
+    for t in (parent, junior):
+        for d in game.team_drivers(career, t) + game.team_tr_drivers(career, t):
+            assert d["status"] in ("f1", "tr")
+            assert d["team_id"] == t["id"]
+
+def test_v090_stored_teams_seeded():
+    """v0.9.0 (4): a new career seeds the 14-team stored pool — the 4
+    former teams (Renault, Sauber, Lotus, Alfa Romeo) and the 10 car
+    companies — with standard real-world figures (titles, colours).
+    The stored colours are unique vs the grid, vs each other, and vs
+    the custom-team colours."""
+    from f1.data import STORED_TEAMS_2026
+    from f1.models import CUSTOM_COLOURS
+    career = game.build_new_career("Test", "Matthew")
+    assert len(career["stored_teams"]) == 14
+    names = [t["name"] for t in career["stored_teams"]]
+    assert names == [e["name"] for e in STORED_TEAMS_2026]
+    by_name = {t["name"]: t for t in career["stored_teams"]}
+    assert by_name["Renault"]["c_wins"] == 2
+    assert by_name["Lotus"]["c_wins"] == 7
+    assert by_name["Sauber"]["c_wins"] == 0
+    assert by_name["Alfa Romeo"]["c_wins"] == 0
+    assert all(t["c_wins"] == 0 for t in career["stored_teams"]
+               if t["name"] not in ("Renault", "Lotus"))
+    grid_colours = {t["colour"] for t in career["teams"]}
+    stored_colours = [t["colour"] for t in career["stored_teams"]]
+    assert len(set(stored_colours)) == 14
+    assert not (set(stored_colours) & grid_colours)
+    assert not (set(stored_colours) & set(CUSTOM_COLOURS))
+    assert by_name["Renault"]["team_rep"] == 50.0
+
+
+def test_v090_stored_teams_public_view_strips_hidden():
+    """v0.9.0 (4): the stored teams reach clients only as a public
+    view — name, colour, titles, is_custom — never perf, money or
+    team_rep (reputation stays hidden, like everything else)."""
+    career = game.build_new_career("Test", "Matthew")
+    state = game.public_state(career, True)
+    assert len(state["stored_teams"]) == 14
+    for s in state["stored_teams"]:
+        assert set(s.keys()) == {"id", "name", "colour", "c_wins", "is_custom"}
+        assert "perf" not in s and "money" not in s and "team_rep" not in s
+
+
+def test_v090_create_stored_team_and_grid_bound():
+    """v0.9.0 (5/15): a player can join with a stored team (Renault
+    keeps its name, colour and 2 titles) at the standard setup
+    (perf = (best + 5×worst)/6, $6M). At 12 teams the grid is full
+    and a new team cannot join (stored or fully custom)."""
+    career = game.build_new_career("Test", "Matthew")
+    expected_perf = game.standard_setup_perf(career)
+    frees = _v090_free_drivers(career, 2)
+    assert len(career["teams"]) == 11
+    ok, why, team = game.create_stored_team(
+        career, "p-matthew", "Renault", frees[0]["id"], frees[1]["id"])
+    assert ok, why
+    assert len(career["teams"]) == 12
+    assert len(career["stored_teams"]) == 13
+    assert team["name"] == "Renault"
+    assert team["colour"] == "#FFF500"
+    assert team["c_wins"] == 2
+    assert team["money"] == 6.0
+    assert team["perf"] == pytest.approx(expected_perf)
+    assert team["owner_player_id"] == "p-matthew"
+    assert game.get_driver(career, team["driver1_id"])["contract_left"] == 1
+    assert game.get_driver(career, team["driver2_id"])["contract_left"] == 1
+    # At 12 teams, another join is refused (stored or custom).
+    frees = _v090_free_drivers(career, 2)
+    ok, why, _ = game.create_stored_team(
+        career, "p-cousin", "Sauber", frees[0]["id"], frees[1]["id"])
+    assert not ok
+    assert "full" in why.lower()
+    ok, why, _ = game.create_custom_team(
+        career, "p-cousin", "My Team", "#123456", frees[0]["id"], frees[1]["id"])
+    assert not ok
+    assert "full" in why.lower()
+
+
+def test_v090_team_leaves_grid_base_dip():
+    """v0.9.0 (4/11): a team that leaves goes to the stored pool with
+    its stats kept (titles, reputation after the dip) — a returning
+    team keeps its stats. Its drivers go to FREE AGENTS, its
+    relations end, and the Media covers it. Base dip (-25) when both
+    main drivers' contracts end in the current year."""
+    career = two_human_career()
+    cad = _v090_team(career, "Cadillac")
+    assert all((d.get("contract_left") or 0) == 1
+               for d in game.team_drivers(career, cad))
+    drivers = game.team_drivers(career, cad) + game.team_tr_drivers(career, cad)
+    driver_ids = [d["id"] for d in drivers]
+    ok, why = game.team_leaves_grid(career, cad, reason="bot")
+    assert ok, why
+    assert len(career["teams"]) == 10
+    stored = next(t for t in career["stored_teams"] if t["name"] == "Cadillac")
+    assert stored["c_wins"] == 0
+    assert stored["team_rep"] == pytest.approx(25.0)  # 50 - 25
+    # The drivers are free agents (or plain F2) now.
+    for did in driver_ids:
+        d = game.get_driver(career, did)
+        assert d["status"] in ("free", "f2")
+        assert d.get("team_id") is None
+    # Relations ended: Ferrari no longer supplies Cadillac, and
+    # Cadillac supplies nobody.
+    assert not any(t.get("supplier_id") == cad["id"] for t in career["teams"])
+    # The Media covered the leave.
+    assert any("Cadillac" in e.get("text", "") and "leav" in e.get("text", "").lower()
+               for e in (career.get("media_rumours") or []))
+
+
+def test_v090_team_leaves_grid_heavy_dip():
+    """v0.9.0 (4): the rep dip is HEAVIER (-40) when a main driver is
+    contracted beyond the year the team leaves (contract_left > 1)."""
+    career = two_human_career()
+    fer = _v090_team(career, "Ferrari")
+    assert any((d.get("contract_left") or 0) > 1
+               for d in game.team_drivers(career, fer))
+    ok, why = game.team_leaves_grid(career, fer, reason="bot")
+    assert ok, why
+    stored = next(t for t in career["stored_teams"] if t["name"] == "Ferrari")
+    assert stored["team_rep"] == pytest.approx(10.0)  # 50 - 40
+    assert stored["c_wins"] > 0  # Ferrari keeps its titles
+
+
+def test_v090_leave_as_principal():
+    """v0.9.0 (4): a player leaves as principal only (the team stays,
+    AI-run) — winter break only. A custom team's manager can also
+    take the team with them; a non-custom team cannot."""
+    career = two_human_career()
+    mclaren = _v090_team(career, "McLaren")
+    # Not in a winter break -> refused.
+    ok, why = game.leave_as_principal(career, "p-matthew")
+    assert not ok
+    assert "winter break" in why.lower()
+    career["phase"] = "winter_break"
+    career["wb_round"] = 1
+    # Principal only: the team stays, becomes AI, player is teamless.
+    ok, why = game.leave_as_principal(career, "p-matthew")
+    assert ok, why
+    assert _v090_team(career, "McLaren")["is_ai"] is True
+    assert _v090_team(career, "McLaren")["owner_player_id"] is None
+    assert len(career["teams"]) == 11
+    # A non-custom team cannot leave WITH its manager.
+    ok, why = game.leave_as_principal(career, "p-cousin", leave_team_too=True)
+    assert not ok
+    assert "not a custom team" in why
+    # A custom team CAN leave with its manager.
+    frees = _v090_free_drivers(career, 2)
+    ok, why, custom = game.create_custom_team(
+        career, "p-matthew", "My Team", "#123456",
+        frees[0]["id"], frees[1]["id"])
+    assert ok, why
+    assert len(career["teams"]) == 12
+    ok, why = game.leave_as_principal(career, "p-matthew", leave_team_too=True)
+    assert ok, why
+    assert len(career["teams"]) == 11
+    stored = next(t for t in career["stored_teams"] if t["name"] == "My Team")
+    assert stored["is_custom"] is True
+    # The custom team's drivers were hired on 1-year contracts, so
+    # both end in the current year -> the BASE dip (-25): 50 - 25.
+    assert stored["team_rep"] == pytest.approx(25.0)
+
+
+def test_v090_leave_probability_bounds_and_frontrunner():
+    """v0.9.0 (4): the leaving probability is in [0, 0.08] for every
+    team, and a frontrunner (P1-P3) never leaves (0.00). The worst
+    case is exactly 0.08."""
+    career = game.build_new_career("Test", "Matthew")
+    for t in career["teams"]:
+        p = game.team_leave_probability(career, t)
+        assert 0.0 <= p <= 0.08, (t["name"], p)
+    # The constructors' leader never leaves.
+    leader = sorted(career["teams"], key=lambda t: -(t["points"] or 0))[0]
+    assert game.constructor_pos(career, leader["id"]) == 1
+    assert game.team_leave_probability(career, leader) == 0.0
+    # Worst case: a P11 team (bottom third, base 0.05), below the
+    # grid's 12-race average (+0.01), declining vs its own 4-season
+    # average (+0.01), and declining in the last 6 races vs the 6
+    # before them (+0.01) -> 0.05 + 0.01 + 0.01 + 0.01 = 0.08.
+    cad = _v090_team(career, "Cadillac")
+    for t in career["teams"]:
+        if t["name"] != "Cadillac":
+            t["points"] = 50
+    cad["points"] = 0
+    assert game.constructor_pos(career, cad["id"]) == 11
+    # 12 races: Cadillac scores 10 in the first 6, 0 in the last 6;
+    # everyone else scores 10 in all 12.
+    for i in range(12):
+        rows = []
+        for t in career["teams"]:
+            pts = 10
+            if t["name"] == "Cadillac" and i >= 6:
+                pts = 0
+            rows.append({"team_id": t["id"], "points": pts})
+        career.setdefault("race_history", []).append(
+            {"year": 2026, "round": i + 1, "race": rows})
+    # 3 past seasons: Cadillac was P8, P9, P10 (avg 9.0) — now P11
+    # is worse than its own average (declining).
+    def _snap(year, cad_pos):
+        teams = [t for t in career["teams"] if t["name"] != "Cadillac"]
+        entry = {"id": cad["id"], "name": "Cadillac"}
+        teams.insert(cad_pos - 1, entry)
+        return {"year": year, "teams": [{"id": t["id"], "name": t["name"]}
+                                         for t in teams]}
+    career.setdefault("season_snapshots", []).append(_snap(2023, 10))
+    career["season_snapshots"].append(_snap(2024, 9))
+    career["season_snapshots"].append(_snap(2025, 8))
+    assert game.team_leave_probability(career, cad) == pytest.approx(0.08)
+
+
+def test_v090_bot_leave_roll_spread_across_three_rounds():
+    """v0.9.0 (13): a bot team's per-winter-break leaving probability
+    is spread EVENLY across the three WB rounds (per-round = total /
+    3). A roll between the per-round and total probabilities does
+    NOT leave in one round; a roll below the per-round probability
+    does. The roll runs once per round, and only when a human owns a
+    team (a bot-only career never rolls)."""
+    career = two_human_career()
+    cad = _v090_team(career, "Cadillac")
+    # Put Cadillac clearly last (everyone else 50 points) so its
+    # leaving probability is non-zero.
+    for t in career["teams"]:
+        t["points"] = 0 if t["name"] == "Cadillac" else 50
+    assert game.constructor_pos(career, cad["id"]) == 11
+    total = game.team_leave_probability(career, cad)
+    assert 0.0 < total <= 0.08
+    # Only Cadillac is a BOT team in this test (the others are marked
+    # human-owned) so the roll only touches Cadillac.
+    for t in career["teams"]:
+        if t["name"] != "Cadillac":
+            t["is_ai"] = False
+            t["owner_player_id"] = "p-other"
+    per_round = total / 3.0
+    # A roll between per_round and total does NOT leave.
+    career["phase"] = "winter_break"
+    career["wb_round"] = 1
+    left = game.bot_team_leave_roll(career, rng=_FixedRng(per_round + 0.001))
+    assert cad["id"] not in [t["id"] for t in left]
+    assert _v090_team(career, "Cadillac") is not None
+    # A roll below the per-round probability DOES leave.
+    career["leave_roll_done"] = None
+    left = game.bot_team_leave_roll(career, rng=_FixedRng(per_round / 2.0))
+    assert cad["id"] in [t["id"] for t in left]
+    assert len(career["teams"]) == 10
+    # The roll runs once per round (the guard stops a second roll
+    # in the same round).
+    career["leave_roll_done"] = "2026WB1"
+    assert game.bot_team_leave_roll(career, rng=_FixedRng(0.0)) == []
+    # A bot-only career never rolls.
+    bot_only = game.build_new_career("Test", "Matthew")
+    bot_only["phase"] = "winter_break"
+    bot_only["wb_round"] = 1
+    assert game.bot_team_leave_roll(bot_only, rng=_FixedRng(0.0)) == []
+    assert len(bot_only["teams"]) == 11
+
+
+def test_v090_bot_join_perf_range():
+    """v0.9.0 (12): a BOT team's joining perf is a random draw
+    between the 4th-best grid perf (best of the rest) and the
+    3rd-best perf (back of the frontrunners) — never ahead of the
+    frontrunners."""
+    career = game.build_new_career("Test", "Matthew")
+    perfs = sorted([t["perf"] for t in career["teams"]], reverse=True)
+    lo, hi = perfs[3], perfs[2]
+    for seed in range(20):
+        p = game.bot_join_perf(career, rng=seeded(seed))
+        assert lo <= p <= hi, (p, lo, hi)
+    # A bot joining gets that perf and $6M + U(-1, +8).
+    ok, why = game.cheat_force_grid(career, "Porsche", True, rng=seeded(1))
+    assert ok, why
+    career["phase"] = "winter_break"
+    career["wb_round"] = 1
+    game.process_cheat_grid_queue(career, rng=seeded(1))
+    porsche = _v090_team(career, "Porsche")
+    assert lo <= porsche["perf"] <= hi
+    assert 5.0 <= porsche["money"] <= 14.0
+
+
+def test_v090_force_junior_lineup():
+    """v0.9.0 (8): a parent FORCES a driver into / out of the junior
+    team — a $0.5M BRIBE paid TO the junior team (parent -0.5, junior
+    +0.5); the junior team still pays the driver's salary. Works on a
+    bot junior team (and a human one)."""
+    career = game.build_new_career("Test", "Matthew")
+    parent = _v090_team(career, "Red Bull")
+    junior = game.junior_team_of(career, parent)
+    assert junior is not None
+    parent["money"] = 10.0
+    junior["money"] = 5.0
+    free = _v090_free_drivers(career, 1)[0]
+    # Force a free agent INTO the junior Seat 1.
+    ok, why = game.force_junior_lineup(career, parent["id"], free["id"], ("seat", 1))
+    assert ok, why
+    assert parent["money"] == pytest.approx(9.5)
+    assert junior["money"] == pytest.approx(5.5)
+    assert game.get_driver(career, junior["driver1_id"])["id"] == free["id"]
+    # The junior team pays the salary now (the driver is on the
+    # junior team, so the junior's salary cost includes them).
+    assert free["id"] in [d["id"] for d in game.team_drivers(career, junior)]
+    # Force that driver OUT again (release to free agents).
+    ok, why = game.force_junior_lineup(career, parent["id"], free["id"], ("release", None))
+    assert ok, why
+    assert parent["money"] == pytest.approx(9.0)
+    assert junior["money"] == pytest.approx(6.0)
+    assert game.get_driver(career, free["id"])["status"] == "free"
+    # A human junior team can be forced too.
+    junior["owner_player_id"] = "p-human"
+    junior["is_ai"] = False
+    free2 = _v090_free_drivers(career, 1)[0]
+    ok, why = game.force_junior_lineup(career, parent["id"], free2["id"], ("seat", 2))
+    assert ok, why
+    assert game.get_driver(career, junior["driver2_id"])["id"] == free2["id"]
+
+def test_v090_cheat_force_grid_queue_and_apply():
+    """v0.9.0 (14): the cheats menu forces a bot team to join/leave
+    at the earliest winter break — immediately if currently in one,
+    otherwise QUEUED for the next WB open (wb_round 1). A queued
+    change blocked by the grid bounds is dropped (not carried over)
+    with a Media entry."""
+    career = game.build_new_career("Test", "Matthew")
+    # Queued during a racing round: applies at the next WB open.
+    ok, why = game.cheat_force_grid(career, "Porsche", True, rng=seeded(1))
+    assert ok, why
+    assert len(career["cheat_grid_queue"]) == 1
+    assert len(career["teams"]) == 11
+    career["phase"] = "winter_break"
+    career["wb_round"] = 1
+    game.process_cheat_grid_queue(career, rng=seeded(1))
+    assert len(career["cheat_grid_queue"]) == 0
+    assert _v090_team(career, "Porsche") is not None
+    assert len(career["teams"]) == 12
+    # A force-LEAVE applies immediately in the current winter break.
+    ok, why = game.cheat_force_grid(career, "Cadillac", False, rng=seeded(2))
+    assert ok, why
+    assert next((t for t in career["teams"] if t["name"] == "Cadillac"), None) is None
+    assert len(career["teams"]) == 11
+    # A force-join that would exceed 12 teams is dropped, not
+    # carried over to the next break. Queue it during a racing round
+    # (cheat_force_grid only queues outside a winter break), then
+    # fill the grid to 12 in the winter break before the queue
+    # processes.
+    career["phase"] = "round"
+    ok, why = game.cheat_force_grid(career, "Sauber", True, rng=seeded(3))
+    assert ok, why  # queued, not refused
+    assert len(career["cheat_grid_queue"]) == 1
+    career["phase"] = "winter_break"
+    career["wb_round"] = 1
+    frees = _v090_free_drivers(career, 2)
+    ok, why, _ = game.create_stored_team(
+        career, "p-matthew", "Renault", frees[0]["id"], frees[1]["id"])
+    assert ok, why
+    assert len(career["teams"]) == 12
+    game.process_cheat_grid_queue(career, rng=seeded(3))
+    assert len(career["cheat_grid_queue"]) == 0
+    assert next((t for t in career["teams"] if t["name"] == "Sauber"), None) is None
+    assert len(career["teams"]) == 12
+    # cheat_state exposes the grid info for the menu.
+    state = game.cheat_state(career)
+    assert state["grid"]["min_teams"] == 10
+    assert state["grid"]["max_teams"] == 12
+    assert state["grid"]["team_count"] == 12
+    assert any(s["name"] == "Sauber" for s in state["grid"]["stored"])
+    assert state["grid"]["queued"] == []
+
+
+def test_v090_grid_bounds_helpers():
+    """v0.9.0 (15): the grid is bounded at 10 (minimum) and 12
+    (maximum) — grid_can_join / grid_can_leave enforce it, and a
+    player at 12 teams can still join by TAKING OVER an existing
+    team (choose_team)."""
+    career = game.build_new_career("Test", "Matthew")
+    assert len(career["teams"]) == 11
+    assert game.grid_can_join(career) is True
+    assert game.grid_can_leave(career) is True
+    # One team leaves -> 10 teams, the minimum: no more leaving.
+    cad = _v090_team(career, "Cadillac")
+    ok, why = game.team_leaves_grid(career, cad, reason="bot")
+    assert ok, why
+    assert len(career["teams"]) == 10
+    assert game.grid_can_leave(career) is False
+    assert game.grid_can_join(career) is True
+    # A teamless player at 12 teams joins by taking over a team.
+    frees = _v090_free_drivers(career, 2)
+    ok, why, _ = game.create_stored_team(
+        career, "p-matthew", "Renault", frees[0]["id"], frees[1]["id"])
+    assert ok, why
+    frees = _v090_free_drivers(career, 2)
+    ok, why, _ = game.create_stored_team(
+        career, "p-cousin", "Sauber", frees[0]["id"], frees[1]["id"])
+    assert ok, why
+    assert len(career["teams"]) == 12
+    assert game.grid_can_join(career) is False
+    # The teamless player takes over an existing team.
+    haas = _v090_team(career, "Haas")
+    ok, why = game.choose_team(career, haas["id"], "p-cousin2")
+    assert ok, why
+    haas = _v090_team(career, "Haas")
+    assert haas["owner_player_id"] == "p-cousin2"
+    assert haas["is_ai"] is False
+    assert len(career["teams"]) == 12
+
+
+def test_v090_finances_view_net_includes_assistant_and_interest():
+    """v0.9.0 (1/3/18): finances_view's net per race subtracts the
+    assistant cost AND the debt interest, and its gains/losses tables
+    list the contributors (EPRG gain; salaries, T&R fine, academy
+    stipends, assistant, debt interest as losses)."""
+    career = two_human_career()
+    team = _v090_team(career, "McLaren")
+    team["money"] = -10.0
+    team["manager_assistant"] = True
+    fin = game.finances_view(career, team)
+    # Gains: the per-race injection (EPRG).
+    assert any(g["label"] == "Per-race gains (EPRG)"
+               for g in fin["gains"])
+    # Losses: salaries, the assistant, and the debt interest.
+    labels = [l["label"] for l in fin["losses"]]
+    assert "Salaries" in labels
+    assert "Manager assistant" in labels
+    assert "Debt interest" in labels
+    assistant = next(l for l in fin["losses"] if l["label"] == "Manager assistant")
+    assert assistant["amount"] == pytest.approx(0.2)
+    interest = next(l for l in fin["losses"] if l["label"] == "Debt interest")
+    assert interest["amount"] == pytest.approx(0.5)
+    # Net = EPRG - salaries - extra charges - assistant - interest.
+    extra = game.extra_charges_per_race(career, team)["total"]
+    expected = (fin["eprg"] - fin["salary_per_race"] - extra
+                - fin["assistant_cost_per_race"]
+                - fin["debt_interest_per_race"])
+    assert fin["net_per_race"] == pytest.approx(expected)
+    # The gains and losses add up to the net.
+    gains = sum(g["amount"] for g in fin["gains"])
+    losses = sum(l["amount"] for l in fin["losses"])
+    assert fin["net_per_race"] == pytest.approx(gains - losses)
+    assert fin["debt_interest_last_race"] == 0.0  # no race run yet
+
+
+def test_v090_custom_colours_fifteen_unique():
+    """v0.9.0 (9): 15 custom colours (10 approved + 5 new), all unique
+    RGB codes, and unique vs every grid and stored-team colour."""
+    from f1.data import STORED_TEAMS_2026
+    from f1.models import CUSTOM_COLOURS
+    assert len(CUSTOM_COLOURS) == 15
+    assert len(set(CUSTOM_COLOURS)) == 15
+    assert all(c.startswith("#") and len(c) == 7 for c in CUSTOM_COLOURS)
+    career = game.build_new_career("Test", "Matthew")
+    grid_colours = {t["colour"] for t in career["teams"]}
+    stored_colours = {e["colour"] for e in STORED_TEAMS_2026}
+    assert not (set(CUSTOM_COLOURS) & grid_colours)
+    assert not (set(CUSTOM_COLOURS) & stored_colours)
+
+
+def test_v090_save_version_21_migration():
+    """v0.9.0: SAVE_VERSION is 21; a v20 save migrates cleanly (the
+    stored pool, the new team fields and the new career fields are
+    backfilled), and the Season 4 save still migrates byte-identical
+    (the file itself is never rewritten)."""
+    from f1.saves import SAVE_VERSION
+    assert SAVE_VERSION == 21
+    import copy
+    import hashlib
+    career = game.build_new_career("Test", "Matthew")
+    # Simulate a v20 save: drop the v21 fields entirely (a real v20
+    # save has no stored_teams key at all).
+    old = copy.deepcopy(career)
+    old.pop("stored_teams", None)
+    old.pop("cheat_grid_queue", None)
+    old.pop("leave_roll_done", None)
+    old["version"] = 20
+    for t in old["teams"]:
+        t.pop("is_custom", None)
+        t.pop("in_debt", None)
+        t.pop("assistant_paid_key", None)
+        t.pop("debt_interest_last_race", None)
+    migrated = migrate_save(old)
+    assert migrated["version"] == 21
+    assert len(migrated["stored_teams"]) == 14
+    assert migrated["cheat_grid_queue"] == []
+    assert migrated["leave_roll_done"] is None
+    for t in migrated["teams"]:
+        assert "is_custom" in t and "in_debt" in t
+        assert "assistant_paid_key" in t and "debt_interest_last_race" in t
+    # The Season 4 save migrates cleanly and the file is untouched.
+    s4_path = Path(__file__).parent.parent / "saves" / "matthew-max-wugynr-s4-round2.json"
+    before = s4_path.read_bytes()
+    data = json.loads(before)
+    migrated_s4 = migrate_save(copy.deepcopy(data))
+    assert migrated_s4["version"] == 21
+    assert len(migrated_s4["stored_teams"]) == 14
+    assert s4_path.read_bytes() == before
+    assert hashlib.md5(before).hexdigest() == "16ff4b9a266ea49f9d5fb7e7cafa600d"
+
+def test_v090_theme_gain_1035_and_panel_bg():
+    """v0.9.0 (17/2): the F1 theme plays 15% louder — gain 0.9 × 1.15
+    = 1.035. And the go-to black is the LIGHTER shade #161b22 (the
+    card background), not the body #0d1117 — every gradient layers
+    over it as an opaque base (PANEL_BG)."""
+    import re
+    html = (Path(__file__).parent.parent / "static" / "index.html").read_text()
+    m = re.search(r"const F1_THEME = \{[^}]*gain: ([\d.]+)", html)
+    assert m
+    assert float(m.group(1)) == pytest.approx(1.035)
+    m = re.search(r"const PANEL_BG = \"(#[0-9A-Fa-f]{6})\"", html)
+    assert m
+    assert m.group(1) == "#161b22"
+    # The body is the darker black; the panel base is the lighter one.
+    assert "background: #0d1117" in html or "background:#0d1117" in html
+
+
+def test_v090_client_team_colours_match_server():
+    """v0.9.0 (9): the client's TEAM_COLOURS (the custom-team picker)
+    is the same 15 colours, in the same order, as the server's
+    CUSTOM_COLOURS — a custom team can never pick a colour the
+    server does not know."""
+    import re
+    from f1.models import CUSTOM_COLOURS
+    html = (Path(__file__).parent.parent / "static" / "index.html").read_text()
+    m = re.search(r"const TEAM_COLOURS = \[([^\]]*)\]", html)
+    assert m
+    client = re.findall(r'"(#[0-9A-Fa-f]{6})"', m.group(1))
+    assert len(client) == 15
+    assert client == CUSTOM_COLOURS
+    assert len(set(client)) == 15
