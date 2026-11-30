@@ -55,6 +55,22 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
                                           # career starts, so you can
                                           # pick a different one
     create_custom_team {name, colour, driver1_id, driver2_id}
+                                          # v0.9.0 (5): a fully custom team
+                                          # (player-chosen name + colour) —
+                                          # career start, OR joining the
+                                          # grid in a winter break (a
+                                          # teamless player)
+    create_stored_team {stored_name, driver1_id, driver2_id}
+                                          # v0.9.0 (5): pick an existing
+                                          # stored team not already in the
+                                          # sport — career start, OR
+                                          # joining the grid in a winter
+                                          # break (a teamless player)
+    leave_principal {leave_team_too?}     # v0.9.0 (4): leave as team
+                                          # principal only (the team stays,
+                                          # AI-run) — winter break only;
+                                          # a custom team's manager can
+                                          # also take the team with them
     start_career {}                       # host, lobby only
     research     {priority, amount}       # "perf" | "reliability"
     develop      {}
@@ -116,6 +132,13 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
                                           # driver (main / T&R / academy)
                                           # into a main seat or T&R, any time;
                                           # target {kind: "seat"|"tr", seat?}
+    force_junior_lineup {driver_id, target}  # v0.9.0 (8): a parent FORCES
+                                          # a driver into / out of the
+                                          # junior team — $0.5M bribe paid
+                                          # TO the junior team, which still
+                                          # pays the salary; target
+                                          # {kind: "seat"|"tr"|"release",
+                                          # seat?}
     winter_offers {offers}             # winter break: [{driver_id, target,
                                        # seat, years, bribe?}] — max 3, max 2
                                        # main, max 1 T&R; bribe is the
@@ -140,6 +163,13 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
                                           # toggle (top of the cheats menu)
     cheat_retire_toggle {driver_id, on}   # v0.7.5: per-driver 'Retire at
                                           # season end' toggle (driver pop-up)
+    cheat_force_join {team_name}          # v0.9.0 (14): force a stored
+                                          # team to JOIN the grid (a bot
+                                          # team) at the next winter break
+                                          # — or now, if in one
+    cheat_force_leave {team_name}         # v0.9.0 (14): force a grid team
+                                          # to LEAVE the sport at the next
+                                          # winter break — or now, if in one
     ping         {}
   Server -> client:
     joined       {code, player_id, room}  # this player only
@@ -158,6 +188,12 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
     gate         {message}                # v0.8.0: the advance gate refused
                                           # (an empty main seat) — the client
                                           # shows it as a pop-up, not a toast
+    popup        {title, message}         # v0.9.0 (1/18): a private pop-up
+                                          # for one player only (manager-
+                                          # assistant payment, debt warning)
+                                          # — drained from the career's
+                                          # pending pop-ups after each
+                                          # broadcast
     pong         {}
 """
 import asyncio
@@ -215,7 +251,7 @@ PALETTE = [
 
 _NOTE_TRIGGER = "chmenU"
 
-# v0.8.5: server-scoped room music — the SAME 15-song playlist the
+# v0.8.5: server-scoped room music — the SAME 30-song playlist the
 # client plays (ids/titles/artists/gains must match static/index.html;
 # tests/test_f1.py checks the ids agree). The server holds the shared
 # shuffled queue per room, so every player hears the same song at
@@ -237,6 +273,28 @@ MUSIC_PLAYLIST = [
     {"title": "September", "artist": "Earth, Wind & Fire", "id": "Gs069dndIYk", "gain": 1.05},
     {"title": "Lose Yourself", "artist": "Eminem", "id": "7YuAzR2XVAM", "gain": 1.0},
     {"title": "Stronger", "artist": "Kanye West", "id": "PsO6ZnUZI0g", "gain": 0.9},
+    # v0.9.0 (10): the playlist doubles to 30 — 15 pop-rock /
+    # soft-rock songs, one per artist, none reused from the first 15.
+    # Every video was checked via oEmbed (HTTP 200) and starts the
+    # song immediately (no story/filler intro). Gains follow the
+    # same rule as the first 15: modern loud masters 0.85–0.90,
+    # loud classic-rock masters 0.95–1.00, the quietest/oldest
+    # master (Steppenwolf, 1968) 1.10.
+    {"title": "Don't Stop Believin'", "artist": "Journey", "id": "bsDTb9GECFU", "gain": 1.05},
+    {"title": "Livin' on a Prayer", "artist": "Bon Jovi", "id": "lDK9QqIzhwk", "gain": 1.0},
+    {"title": "Take On Me", "artist": "a-ha", "id": "djV11Xbc914", "gain": 1.0},
+    {"title": "The Final Countdown", "artist": "Europe", "id": "9jK-NcRmVcw", "gain": 0.95},
+    {"title": "Sweet Child O' Mine", "artist": "Guns N' Roses", "id": "1w7OgIMMRc4", "gain": 0.95},
+    {"title": "Mr. Brightside", "artist": "The Killers", "id": "gGdGFtwCNBE", "gain": 0.9},
+    {"title": "Highway to Hell", "artist": "AC/DC", "id": "l482T0yNkeo", "gain": 0.95},
+    {"title": "Jump", "artist": "Van Halen", "id": "SwYN7mTi6HM", "gain": 0.95},
+    {"title": "Summer of '69", "artist": "Bryan Adams", "id": "9f06QZCVUHg", "gain": 1.0},
+    {"title": "All Star", "artist": "Smash Mouth", "id": "L_jWHffIx5E", "gain": 0.9},
+    {"title": "Viva la Vida", "artist": "Coldplay", "id": "dvgZkm1xWPE", "gain": 1.0},
+    {"title": "Counting Stars", "artist": "OneRepublic", "id": "hT_nvWreIhg", "gain": 0.9},
+    {"title": "Believer", "artist": "Imagine Dragons", "id": "7wtfhZwyrcc", "gain": 0.85},
+    {"title": "Born to Be Wild", "artist": "Steppenwolf", "id": "egMWlD3fLJ8", "gain": 1.1},
+    {"title": "Footloose", "artist": "Kenny Loggins", "id": "ltrMfT4Qz5Y", "gain": 1.05},
 ]
 # v0.8.5: a skip vote stays open this long (seconds) — if not every
 # connected human has voted by then, the vote ends with no skip.
@@ -645,6 +703,32 @@ async def broadcast(room, exclude=None):
         # takeover grace period for this player's team.
         p["disconnected_at"] = time.time()
         p.pop("ws", None)
+    # v0.9.0 (1/18): drain the queued pop-ups (manager-assistant
+    # payment, debt warning) — each goes ONLY to the owning player's
+    # WebSocket, as a private {"type": "popup"} message the client
+    # shows with openInfo. Pop-ups are transient: they are popped
+    # from the career here and never saved. An entry whose team has
+    # no connected owner is dropped.
+    career = room.get("career")
+    if career:
+        pending = career.pop("pending_popups", None) or []
+        if pending:
+            by_player = {p["player_id"]: p for p in room["players"]
+                         if p.get("connected") and p.get("ws")}
+            for popup in pending:
+                team = game.get_team(career, popup.get("team_id"))
+                if not team:
+                    continue
+                owner = team.get("owner_player_id")
+                player = by_player.get(owner)
+                if not player:
+                    continue
+                try:
+                    await player["ws"].send_json({
+                        "type": "popup", "title": popup.get("title"),
+                        "message": popup.get("message")})
+                except Exception:
+                    pass
 
 
 async def send_error(ws, message):
@@ -715,7 +799,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v0.8.5"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.0"}
 
 
 @app.get("/api/saves")
@@ -1057,14 +1141,10 @@ async def ws_endpoint(ws: WebSocket):
             elif mtype == "create_custom_team":
                 if not career:
                     await send_error(ws, "Set up a career first (new or loaded).")
-                elif room["career_mode"] != "new":
-                    await send_error(ws, "Custom teams are only for new careers. "
-                                         "In a loaded career, take over an existing team.")
-                elif room["started"]:
-                    await send_error(ws, "Custom teams are picked before the career starts.")
                 elif team:
                     await send_error(ws, "You already have a team in this career.")
-                else:
+                elif room["career_mode"] == "new" and not room["started"]:
+                    # Career start: a fully custom team (name + colour).
                     ok, why, _t = game.create_custom_team(
                         career, player["player_id"], msg.get("name"),
                         msg.get("colour"), msg.get("driver1_id"), msg.get("driver2_id"))
@@ -1072,6 +1152,82 @@ async def ws_endpoint(ws: WebSocket):
                         await send_error(ws, why)
                     else:
                         await ws.send_json({"type": "action", "action": "create_custom_team",
+                                            "ok": True, "message": why})
+                        await broadcast(room)
+                elif (room["started"]
+                        and career.get("phase") == "winter_break"):
+                    # v0.9.0 (5): joining the grid in a winter break —
+                    # a teamless player (e.g. one who left as
+                    # principal) can create a fully custom team here
+                    # too. The grid bound (12) is enforced by the
+                    # game function; at 12 teams, join by taking over
+                    # an existing team instead.
+                    ok, why, _t = game.create_custom_team(
+                        career, player["player_id"], msg.get("name"),
+                        msg.get("colour"), msg.get("driver1_id"), msg.get("driver2_id"))
+                    if not ok:
+                        await send_error(ws, why)
+                    else:
+                        await ws.send_json({"type": "action", "action": "create_custom_team",
+                                            "ok": True, "message": why})
+                        await broadcast(room)
+                elif room["career_mode"] != "new":
+                    await send_error(ws, "Custom teams are only for new careers. "
+                                         "In a loaded career, take over an existing team.")
+                else:
+                    await send_error(ws, "Custom teams are picked before the career starts.")
+
+            elif mtype == "create_stored_team":
+                # v0.9.0 (5): pick an existing stored team not already
+                # in the sport — no custom name/colour, hit the ground
+                # running with a real team. At career start (new
+                # career, not started) AND when joining the grid in a
+                # winter break (teamless player). The grid bound (12)
+                # is enforced by the game function.
+                if not career:
+                    await send_error(ws, "Set up a career first (new or loaded).")
+                elif team:
+                    await send_error(ws, "You already have a team in this career.")
+                elif (room["career_mode"] == "new" and not room["started"]) \
+                        or (room["started"]
+                            and career.get("phase") == "winter_break"):
+                    ok, why, _t = game.create_stored_team(
+                        career, player["player_id"], msg.get("stored_name"),
+                        msg.get("driver1_id"), msg.get("driver2_id"))
+                    if not ok:
+                        await send_error(ws, why)
+                    else:
+                        await ws.send_json({"type": "action", "action": "create_stored_team",
+                                            "ok": True, "message": why})
+                        await broadcast(room)
+                elif room["career_mode"] != "new":
+                    await send_error(ws, "Stored teams are only for new careers. "
+                                         "In a loaded career, take over an existing team.")
+                else:
+                    await send_error(ws, "Stored teams are picked before the career starts, "
+                                         "or when joining the grid in a winter break.")
+
+            elif mtype == "leave_principal":
+                # v0.9.0 (4): leave as team principal only (the team
+                # stays, run by the AI) — winter break only. A custom
+                # team's manager can also take the team with them
+                # (leave_team_too). The player becomes teamless and
+                # can pick another team (mid-career picker or a new
+                # team in a winter break) or leave the lobby.
+                if not room["started"] or not career:
+                    await send_error(ws, "The career has not started yet.")
+                elif not team:
+                    await send_error(ws, "Pick a team first (take over an AI team).")
+                elif career.get("phase") != "winter_break":
+                    await send_error(ws, "You can only leave during the winter break.")
+                else:
+                    ok, why = game.leave_as_principal(
+                        career, player["player_id"],
+                        msg.get("leave_team_too", False))
+                    if not ok:
+                        await send_error(ws, why)
+                    else:
+                        await ws.send_json({"type": "action", "action": "leave_principal",
                                             "ok": True, "message": why})
                         await broadcast(room)
 
@@ -1117,6 +1273,14 @@ async def ws_endpoint(ws: WebSocket):
                 if not room["started"] or not career:
                     await send_error(ws, "The career has not started yet.")
                 else:
+                    # v0.9.0 (16): a FRESH song after a race weekend —
+                    # when the vote leaves the race results (the race
+                    # weekend completes and the room returns to the
+                    # dashboard), the server advances the room's shared
+                    # queue instead of letting the pre-weekend song
+                    # resume. Trigger: phase was race_results and is
+                    # now something else.
+                    phase_before = career.get("phase")
                     ok, _advanced, why = game.vote_next(
                         career, player["player_id"], rng=rng)
                     if not ok:
@@ -1124,6 +1288,9 @@ async def ws_endpoint(ws: WebSocket):
                     else:
                         await ws.send_json({"type": "action", "action": "vote_next",
                                             "ok": True, "message": why})
+                    if phase_before == "race_results" \
+                            and career.get("phase") != "race_results":
+                        music_advance(room)
                     await broadcast(room)
 
             elif mtype == "host_skip":
@@ -1131,6 +1298,9 @@ async def ws_endpoint(ws: WebSocket):
                 if not room["started"] or not career:
                     await send_error(ws, "The career has not started yet.")
                 else:
+                    # v0.9.0 (16): same fresh-song trigger as
+                    # vote_next (see above).
+                    phase_before = career.get("phase")
                     ok, _advanced, why = game.host_skip_results(
                         career, player["player_id"],
                         is_host, rng=rng)
@@ -1139,6 +1309,9 @@ async def ws_endpoint(ws: WebSocket):
                     else:
                         await ws.send_json({"type": "action", "action": "host_skip",
                                             "ok": True, "message": why})
+                    if phase_before == "race_results" \
+                            and career.get("phase") != "race_results":
+                        music_advance(room)
                     await broadcast(room)
 
             elif mtype == "host_advance":
@@ -1197,7 +1370,7 @@ async def ws_endpoint(ws: WebSocket):
 
             elif mtype in ("donate", "propose_relation", "respond_relation",
                            "break_relation", "set_wanted", "remove_wanted",
-                           "promote_junior_driver"):
+                           "promote_junior_driver", "force_junior_lineup"):
                 # v0.6: team relationships. Donations, WANTED marks and
                 # junior promotions work any time (round or winter
                 # break); relation proposals / answers are winter-break
@@ -1245,6 +1418,16 @@ async def ws_endpoint(ws: WebSocket):
                             msg.get("junior_driver_id"),
                             (target.get("kind"), target.get("seat")),
                             msg.get("swap_driver_id"))
+                    elif mtype == "force_junior_lineup":
+                        # v0.9.0 (8): a parent forces a driver into /
+                        # out of the junior team — $0.5M bribe paid TO
+                        # the junior team, which still pays the salary.
+                        # Works on a human or bot junior team.
+                        target = msg.get("target") or {}
+                        ok, why = game.force_junior_lineup(
+                            career, team["id"],
+                            msg.get("driver_id"),
+                            (target.get("kind"), target.get("seat")))
                     if not ok:
                         await send_error(ws, why)
                     else:
@@ -1388,6 +1571,7 @@ async def ws_endpoint(ws: WebSocket):
             elif mtype in ("save_note", "delete_note", "cheat_state",
                            "cheat_adjust", "cheat_driver",
                            "cheat_retirements", "cheat_retire_toggle",
+                           "cheat_force_join", "cheat_force_leave",
                            "assistant_toggle"):
                 # v0.7.4: Notes and the cheats menu. Notes work between
                 # races and in the winter break (the tab is on the
@@ -1470,6 +1654,23 @@ async def ws_endpoint(ws: WebSocket):
                     elif mtype == "cheat_retire_toggle":
                         ok, why = game.set_retire_toggle(career, msg.get("driver_id"),
                                                          msg.get("on"))
+                        if not ok:
+                            await send_error(ws, why)
+                        else:
+                            await ws.send_json({"type": "action", "action": mtype,
+                                                "ok": True, "message": why})
+                            await broadcast(room)
+                            await ws.send_json({"type": "cheat_state",
+                                                "cheat": game.cheat_state(career)})
+                    elif mtype in ("cheat_force_join", "cheat_force_leave"):
+                        # v0.9.0 (14): force a bot team to join/leave
+                        # at the earliest time — immediately if in a
+                        # winter break, else queued for the next one.
+                        # The menu picks the team (stored teams to
+                        # join, grid teams to leave).
+                        ok, why = game.cheat_force_grid(
+                            career, msg.get("team_name"),
+                            mtype == "cheat_force_join", rng=rng)
                         if not ok:
                             await send_error(ws, why)
                         else:
