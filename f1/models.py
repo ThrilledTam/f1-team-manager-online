@@ -10,6 +10,11 @@ import uuid
 CUSTOM_COLOURS = [
     "#e67e22", "#f39c12", "#9b59b6", "#fd79a8", "#8B4513",
     "#2D3436", "#7CB342", "#C3B091", "#AD1457", "#827717",
+    # v0.9.0 (9): 5 more, unique RGBs vs the 10 above, vs every grid
+    # team colour and every stored-team colour (builder's picks,
+    # correctable — Matthew asked for 5 more, no names given):
+    # teal, lavender, peach, pale yellow, violet.
+    "#00B8A9", "#A29BFE", "#FAB1A0", "#FFEAA7", "#6C5CE7",
 ]
 # v0.7.3: the real female drivers (verified 2026-11-15 — Westcott
 # via F1 Academy, the others from the 2026 grid data). Mari Boya
@@ -247,6 +252,23 @@ def make_team(data, team_id=None):
         # moves each round (see game.py assistant_suggestions).
         # Costs $0.2M per race. Default OFF.
         "manager_assistant": False,
+        # v0.9.0 (1): the round key ("2029R3" / "2029WB2") of the last
+        # round the assistant was PAID for — so a mid-round toggle-on
+        # charges once for that round, and the start-of-round charge
+        # never double-charges. Private: stripped from the broadcast.
+        "assistant_paid_key": None,
+        # v0.9.0 (18): whether the team is currently in debt (money
+        # below $0) — the warning pop-up fires only when this flips
+        # from False to True (first going negative in a stretch).
+        # debt_interest_last_race is the interest actually charged
+        # after the last race (0 when the team was not in debt).
+        "in_debt": False,
+        "debt_interest_last_race": 0.0,
+        # v0.9.0 (4/11): a fully custom team (player-chosen name +
+        # colour) — only a custom team can leave the sport WITH its
+        # manager (item 4); a stored-team pick (a real team) leaves
+        # as principal only, like any grid team. Set at creation.
+        "is_custom": False,
         # v0.7.4: per-team Notes (post-it notes on the dashboard) —
         # [{id, text}]. Private: stripped from public_state, only
         # ever sent to the owning team via my_team_public.
@@ -336,6 +358,29 @@ def new_career_dict(name, host_nickname, chart_on=True):
         # (default OFF — only toggled drivers retire at season end
         # while it is on).
         "custom_retirements": False,
+        # v0.9.0 (4/5/11/14): teams OUTSIDE the grid — the stored
+        # pool (Renault, Sauber, Lotus, Alfa Romeo + 10 car
+        # companies, seeded in build_new_career) plus any grid team
+        # that leaves the sport (its full record is kept, so a
+        # returning team keeps its stats). A stored team is a full
+        # team dict; joining resets its perf/money to the standard
+        # setup (see team_joins_grid). Public view only (name /
+        # colour / titles) reaches clients — see public_state.
+        "stored_teams": [],
+        # v0.9.0 (14): cheats-forced grid changes queued for the
+        # next winter break — [{kind: "join"/"leave", ref: name/id}].
+        # Processed at the winter-break open (wb_round 1); applied
+        # immediately if set during a winter break.
+        "cheat_grid_queue": [],
+        # v0.9.0 (4/13): the winter-break round the bot leaving roll
+        # already ran for ("2029WB1") — so a re-opened round never
+        # rolls twice.
+        "leave_roll_done": None,
+        # v0.9.0 (1/18): queued pop-ups for the server to deliver to
+        # the owning player — [{team_id, title, message}]. Transient:
+        # never saved (see save_career) and never broadcast (see
+        # public_state). Assistant payment pop-ups and debt warnings.
+        "pending_popups": [],
         "last_qual": None,         # v0.1: [{pos, driver, driver_id, team,
                                    #   team_id, cha, gap}] — gaps only, no times
         "last_race": None,         # v0.1: [{pos, driver, driver_id, team,

@@ -14,34 +14,37 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-SAVE_VERSION = 20  # v0.8.5: manager assistant toggle on every team
-# (see migrate_save) + celebration rounds_left (transient, never saved)
-# on every team, default empty; private — stripped from the broadcast
-# state, only ever sent to the owning team). v0.7.3: F2 promotions reworked (a T&R driver
-# still racing in F2 keeps their F2 tally in the plain fields and
-# their F1 results in f1_* fields — f2_tr + f1_points / f1_wins /
-# f1_podiums / f1_best_pos / f1_best_finish_round; the v0.7.1
-# frozen-departure tally (f2_left + frozen values) is DROPPED on
-# load) + gender ("M" / "F", backfilled from the five real female
-# drivers, everyone else "M"). v0.7.2: season snapshots carry
-# relationship data (supplier / supplied teams per year, captured
-# at the rollover); the retirement formula is reworked (chance
-# from age 30, gentler ramp, position-based decreases, NO maximum
-# age). v0.7.1: random driver illness / injury (ill_* fields on
-# every driver — default: no driver ill) + the slot a driver last
-# held on a team (last_slot, for the winter-break re-sign offer).
-# v0.7.0: hidden team reputation (team_rep on every team, 50.0 for
-# migrated saves) + season snapshots (one per completed season,
-# rebuilt from last_season / race_history for old saves) for the
-# clickable champion years. v0.6.6: team relationships, second pass
-# — the research cap is REMOVED entirely (setting, enforcement,
-# bot cap); WANTED works for customer teams too; the junior income
-# share (15% of race prize to the parent) + parent promotion/swap
-# of junior drivers + the 3-round contract-break notice
-# (break_notice on teams). v0.8.0: donation requests are REMOVED
-# entirely (donation_requests on the career is dropped on load).
-# v9 saves load fine: the removed cap fields are dropped on load
-# and the new fields backfill to their defaults.
+SAVE_VERSION = 21  # v0.9.0: stored teams (the 14-team pool outside the
+# grid) + joining/leaving state (cheat grid queue, leave-roll guard)
+# + the manager assistant paid-round key + debt interest state
+# (in_debt, debt_interest_last_race) + is_custom on teams. v0.8.5:
+# manager assistant toggle on every team + celebration rounds_left
+# (transient, never saved) on every team, default empty; private —
+# stripped from the broadcast state, only ever sent to the owning
+# team). v0.7.3: F2 promotions reworked (a T&R driver still racing
+# in F2 keeps their F2 tally in the plain fields and their F1 results
+# in f1_* fields — f2_tr + f1_points / f1_wins / f1_podiums /
+# f1_best_pos / f1_best_finish_round; the v0.7.1 frozen-departure
+# tally (f2_left + frozen values) is DROPPED on load) + gender ("M" /
+# "F", backfilled from the five real female drivers, everyone else
+# "M"). v0.7.2: season snapshots carry relationship data (supplier /
+# supplied teams per year, captured at the rollover); the retirement
+# formula is reworked (chance from age 30, gentler ramp,
+# position-based decreases, NO maximum age). v0.7.1: random driver
+# illness / injury (ill_* fields on every driver — default: no driver
+# ill) + the slot a driver last held on a team (last_slot, for the
+# winter-break re-sign offer). v0.7.0: hidden team reputation
+# (team_rep on every team, 50.0 for migrated saves) + season
+# snapshots (one per completed season, rebuilt from last_season /
+# race_history for old saves) for the clickable champion years.
+# v0.6.6: team relationships, second pass — the research cap is
+# REMOVED entirely (setting, enforcement, bot cap); WANTED works for
+# customer teams too; the junior income share (15% of race prize to
+# the parent) + parent promotion/swap of junior drivers + the 3-round
+# contract-break notice (break_notice on teams). v0.8.0: donation
+# requests are REMOVED entirely (donation_requests on the career is
+# dropped on load). v9 saves load fine: the removed cap fields are
+# dropped on load and the new fields backfill to their defaults.
 # v0.6: team relationships (supplier / customer / junior contracts,
 # WANTED drivers) — new fields on teams (relation_years, wanted)
 # + career-level relation_proposals; old saves backfill the 2026
@@ -340,6 +343,7 @@ def migrate_save(doc):
     from .game import RELATION_START_YEARS
     grid_by_name = {t.get("name"): t for t in GRID_2026.get("teams") or []}
     teams_by_name = {t.get("name"): t for t in doc.get("teams") or []}
+    _grid_names = set(grid_by_name)
     for team in doc.get("teams") or []:
         grid = grid_by_name.get(team.get("name")) or {}
         if team.get("supplier_id") is None and grid.get("supplier"):
@@ -377,6 +381,43 @@ def migrate_save(doc):
         # v0.8.5: the manager assistant toggle — an older save has
         # none recorded, so it starts OFF (no charges, no auto-moves).
         team.setdefault("manager_assistant", False)
+        # v0.9.0: the assistant's paid-round key (None = no round
+        # paid yet), the debt flag + last-race interest, and whether
+        # the team is fully custom (a team not in the 2026 grid is
+        # custom — that is how an old save's custom team is
+        # recognised; new custom teams are flagged at creation).
+        team.setdefault("assistant_paid_key", None)
+        team.setdefault("in_debt", False)
+        team.setdefault("debt_interest_last_race", 0.0)
+        team.setdefault("is_custom", team.get("name") not in _grid_names)
+    # v0.9.0: the stored-teams pool — an older save has none, so it
+    # gains the 14-team pool (4 former teams + 10 car companies),
+    # minus any name already on the grid (a custom team could share
+    # a stored team's name). A save that already has stored teams
+    # keeps them (a team that left stays stored).
+    if "stored_teams" not in doc:
+        from .data import STORED_TEAMS_2026
+        from .game import CUSTOM_TEAM_MONEY, CUSTOM_TEAM_REL
+        from .models import make_team
+        on_grid = {t.get("name") for t in doc.get("teams") or []}
+        doc["stored_teams"] = []
+        for entry in STORED_TEAMS_2026:
+            if entry["name"] in on_grid:
+                continue
+            stored = make_team({
+                "name": entry["name"], "colour": entry["colour"],
+                "money": CUSTOM_TEAM_MONEY, "c_wins": entry["c_wins"],
+                "perf": 150.0, "rel": CUSTOM_TEAM_REL,
+                "supplier": None, "sup_stage": 0,
+            })
+            stored["team_rep"] = 50.0
+            doc["stored_teams"].append(stored)
+    # v0.9.0: the cheats grid queue + the leave-roll guard (empty /
+    # None for an older save) and the queued pop-ups (transient —
+    # never saved, dropped on load like the celebration).
+    doc.setdefault("cheat_grid_queue", [])
+    doc.setdefault("leave_roll_done", None)
+    doc.pop("pending_popups", None)
     doc.setdefault("relation_proposals", [])
     # v0.6.6: pending donation requests between supplied teams.
     # v0.8.2: the championship celebration is transient (derived at
@@ -543,6 +584,9 @@ def save_career(career, name, saves_dir):
     # v0.8.2: the championship celebration is transient — never
     # persisted (it is re-derived at the next race end).
     doc.pop("celebration", None)
+    # v0.9.0: the queued pop-ups are transient too — never persisted
+    # (the server re-queues them only when a charge / warning fires).
+    doc.pop("pending_popups", None)
     save_id = doc.get("save_id") or uuid.uuid4().hex[:12]
     doc["save_id"] = save_id
     doc["version"] = SAVE_VERSION

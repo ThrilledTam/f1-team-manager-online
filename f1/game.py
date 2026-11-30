@@ -25,6 +25,7 @@ from . import rules as rules_mod
 from .data import (
     GRID_2026, CHAMPION_HISTORY_2010_2025, PREV_SEASON_DRIVER_ORDER,
     PREV_SEASON_TEAM_ORDER, TR_2026, ACADEMY_2026, CAREER_STATS,
+    STORED_TEAMS_2026,
     circuit_for_round,
 )
 from .models import make_driver, make_team, new_career_dict
@@ -43,6 +44,32 @@ from .rules import (
 
 CUSTOM_TEAM_MONEY = 6.0
 CUSTOM_TEAM_REL = 0.90  # v0 fix: Main.py passed rel=6 (a bug) for custom teams
+
+# v0.9.0 (15): grid bounds — at least 10 teams, at most 12. A team
+# cannot leave past 10 and cannot join past 12 (a player at 12 teams
+# joins by TAKING OVER an existing team instead — see choose_team).
+GRID_MIN_TEAMS = 10
+GRID_MAX_TEAMS = 12
+
+# v0.9.0 (4/11): reputation dip when a team leaves the sport (hidden
+# team_rep, 0-100, starts at 50). Base dip -25; HEAVY dip -40 when a
+# driver is contracted beyond the year the team leaves (the team is
+# breaking a promise, not just winding down). Builder's call,
+# correctable — Matthew asked for "huge" and a two-tier dip.
+LEAVE_REP_DIP = -25.0
+LEAVE_REP_DIP_HEAVY = -40.0
+# v0.9.0 (4): the per-winter-break leaving probability cap — a team
+# never leaves with more than an 8% chance per break (see
+# team_leave_probability).
+LEAVE_PROB_MAX = 0.08
+# v0.9.0 (8): the bribe a parent pays TO the junior team to force a
+# driver transfer into/out of the junior team's lineup. The junior
+# team still pays the driver's salary.
+JUNIOR_FORCE_BRIBE = 0.5
+# v0.9.0 (18): interest on a negative balance — 5% of the debt per
+# race, charged in the race-end money loop. Builder's call,
+# correctable (Matthew suggested 5% as an example).
+DEBT_INTEREST_RATE_PER_RACE = 0.05
 
 # v0.6: team relationships (supplier / customer / junior).
 # v0.6.6: the unilateral break fee is $2.0M per remaining contract
@@ -269,6 +296,22 @@ def build_new_career(name, host_nickname, chart_on=True):
     career["prev_team_order"] = [by_team_name[n]["id"]
                                  for n in PREV_SEASON_TEAM_ORDER
                                  if n in by_team_name]
+    # v0.9.0 (4): the stored-teams pool — the 14 teams outside the
+    # grid (4 former F1 teams + 10 car companies, data.
+    # STORED_TEAMS_2026). Perf / money here are placeholders: a
+    # stored team joins with the standard setup (perf from the
+    # current grid, $6M — see team_joins_grid), so the values below
+    # are never raced on. c_wins / colour / team_rep are the real
+    # carried figures.
+    for entry in STORED_TEAMS_2026:
+        stored = make_team({
+            "name": entry["name"], "colour": entry["colour"],
+            "money": CUSTOM_TEAM_MONEY, "c_wins": entry["c_wins"],
+            "perf": 150.0, "rel": CUSTOM_TEAM_REL,
+            "supplier": None, "sup_stage": 0,
+        })
+        stored["team_rep"] = 50.0
+        career["stored_teams"].append(stored)
     # v0.3: champion history starts with the real 2010–2025 table;
     # in-game seasons append as they complete (see end_of_season).
     career["champion_history"] = [dict(r) for r in CHAMPION_HISTORY_2010_2025]
@@ -521,6 +564,10 @@ def create_custom_team(career, player_id, name, colour, d1_id, d2_id):
         return False, "Give your team a name.", None
     if any(t["name"].lower() == name.lower() for t in career["teams"]):
         return False, "A team with that name already exists.", None
+    # v0.9.0 (15): the grid holds at most 12 teams.
+    if len(career["teams"]) >= GRID_MAX_TEAMS:
+        return False, (f"The grid is full ({GRID_MAX_TEAMS} teams) — "
+                       "join by taking over an existing team instead."), None
     if d1_id == d2_id:
         return False, "Pick two different drivers.", None
     picked = []
@@ -529,13 +576,15 @@ def create_custom_team(career, player_id, name, colour, d1_id, d2_id):
         if not d or d["status"] not in ("free", "f2"):
             return False, "Pick drivers from the free-agent / F2 pool.", None
         picked.append(d)
-    perfs = sorted([t["perf"] for t in career["teams"]], reverse=True)
-    start_perf = (perfs[0] + 5 * perfs[-1]) / 6.0
+    start_perf = standard_setup_perf(career)
     team = make_team({
         "name": name, "colour": colour or "#888888", "money": CUSTOM_TEAM_MONEY,
         "c_wins": 0, "perf": start_perf, "rel": CUSTOM_TEAM_REL,
         "supplier": None, "sup_stage": 0,
     })
+    # v0.9.0 (4/11): a fully custom team (player-chosen name + colour)
+    # — only a custom team can leave the sport WITH its manager.
+    team["is_custom"] = True
     team["is_ai"] = False
     team["owner_player_id"] = player_id
     career["teams"].append(team)
@@ -547,7 +596,494 @@ def create_custom_team(career, player_id, name, colour, d1_id, d2_id):
         # they sign a main contract (same as any other signing).
         d["academy_team_id"] = None
         team[slot] = d["id"]
+    # v0.9.0 (6): the Media section covers a team joining the grid.
+    log_transfer(career, f"{name} joins the grid")
+    add_media_entry(career,
+                    f"{name} are joining the grid for the "
+                    f"{career.get('year')} season.",
+                    "transfer")
     return True, f"Custom team {name} created ✓", team
+
+
+# ---------------------------------------------------------------------------
+# v0.9.0 (4/5/11/12/13/14/15): teams joining / leaving the sport.
+# ---------------------------------------------------------------------------
+
+def stored_team_by_name(career, name):
+    """A stored team by name (case-insensitive), or None."""
+    if not name:
+        return None
+    name = str(name).strip().lower()
+    for t in (career.get("stored_teams") or []):
+        if t["name"].lower() == name:
+            return t
+    return None
+
+
+def grid_can_join(career):
+    """True when the grid has room for one more team (at most 12)."""
+    return len(career["teams"]) < GRID_MAX_TEAMS
+
+
+def grid_can_leave(career):
+    """True when the grid can lose a team (at least 10)."""
+    return len(career["teams"]) > GRID_MIN_TEAMS
+
+
+def bot_join_perf(career, rng=None):
+    """v0.9.0 (12): a BOT team's joining perf — a random draw between
+    the 4th-best perf on the grid (the best of the rest) and the
+    3rd-best perf (the back of the frontrunners), so a new bot team
+    has a chance to start immediately as the best of the rest, but
+    never ahead of the frontrunners. Builder's call, correctable.
+    With fewer than 4 teams on the grid (never in practice — the grid
+    is 10-12), falls back to the standard setup perf."""
+    rng = rng or random
+    perfs = sorted([t["perf"] for t in career["teams"]], reverse=True)
+    if len(perfs) < 4:
+        return standard_setup_perf(career)
+    lo, hi = perfs[3], perfs[2]
+    if hi <= lo:
+        return round(lo, 2)
+    return round(min(400.0, max(0.0, rng.uniform(lo, hi))), 2)
+
+
+def team_joins_grid(career, stored, is_ai, owner_player_id, rng=None):
+    """A stored team JOINS the grid — from the stored pool (a former
+    team or a car company) or a team returning after leaving. The
+    team record is the stored dict itself: its name, colour, c_wins
+    and team_rep are KEPT (a returning team keeps its stats). Perf /
+    money are reset to the DEFAULT setup: a player starts at the
+    standard setup (perf (best + 5 x worst) / 6, $6M, rel 0.90); a
+    bot gets a random perf (best of the rest, behind the frontrunners
+    — see bot_join_perf) and $6M + U(-$1M, +$8M). Relations, reg
+    state, research pools, tuning and driver slots are all cleared
+    (a team joins fresh). Returns (ok, message, team)."""
+    if not any(s is stored for s in (career.get("stored_teams") or [])):
+        return False, "That team is not in the stored pool.", None
+    if not grid_can_join(career):
+        return False, (f"The grid is full ({GRID_MAX_TEAMS} teams) — a "
+                       "team can only join by taking over an existing "
+                       "team."), None
+    rng = rng or random
+    if is_ai:
+        stored["perf"] = bot_join_perf(career, rng=rng)
+        stored["money"] = round(
+            CUSTOM_TEAM_MONEY + rng.uniform(-1.0, 8.0), 2)
+    else:
+        stored["perf"] = standard_setup_perf(career)
+        stored["money"] = CUSTOM_TEAM_MONEY
+    stored["rel"] = CUSTOM_TEAM_REL
+    stored["supplier_id"] = None
+    stored["supplier_name"] = None
+    stored["sup_stage"] = 0
+    stored["relation_years"] = 0
+    stored["wanted"] = []
+    stored["break_notice"] = None
+    stored["junior_share_last_race"] = 0.0
+    stored["junior_share_season"] = 0.0
+    stored["junior_share_received_last_race"] = 0.0
+    stored["junior_share_received_season"] = 0.0
+    stored["tuning"] = 0
+    stored["perf_res"] = 0.0
+    stored["reli_res"] = 0.0
+    stored["reg_research"] = 0.0
+    stored["reg_total"] = 0.0
+    stored["reg_adapted"] = 0.0
+    stored["reg_unadapted"] = 0.0
+    stored["reg_pending"] = False
+    stored["driver1_id"] = None
+    stored["driver2_id"] = None
+    stored["is_ai"] = bool(is_ai)
+    stored["owner_player_id"] = owner_player_id
+    stored["points"] = 0
+    stored["points_kept"] = 0
+    stored["best_pos"] = None
+    stored["season_wins"] = 0
+    stored["best_finish_round"] = None
+    stored["ai_academy_signed"] = False
+    stored["activities_used"] = []
+    stored["manager_assistant"] = False
+    stored["assistant_paid_key"] = None
+    stored["in_debt"] = False
+    stored["debt_interest_last_race"] = 0.0
+    career["stored_teams"].remove(stored)
+    career["teams"].append(stored)
+    log_transfer(career, f"{stored['name']} joins the grid")
+    add_media_entry(career,
+                    f"{stored['name']} are joining the grid for the "
+                    f"{career.get('year')} season.",
+                    "transfer")
+    return True, f"{stored['name']} joins the grid ✓", stored
+
+
+def create_stored_team(career, player_id, stored_name, d1_id, d2_id):
+    """v0.9.0 (5a): a player picks an EXISTING stored team not already
+    in the sport — no custom name/colour, hit the ground running with
+    a real team. Either way (stored or fully custom), the player must
+    choose 2 drivers from the free-agent / F2 pool (1-year contracts).
+    The team starts at the standard setup (see team_joins_grid) and
+    keeps the stored team's name, colour, titles and reputation.
+    Returns (ok, message, team)."""
+    stored = stored_team_by_name(career, stored_name)
+    if not stored:
+        return False, "No such stored team.", None
+    if d1_id == d2_id:
+        return False, "Pick two different drivers.", None
+    picked = []
+    for did in (d1_id, d2_id):
+        d = get_driver(career, did)
+        if not d or d["status"] not in ("free", "f2"):
+            return False, "Pick drivers from the free-agent / F2 pool.", None
+        picked.append(d)
+    ok, why, team = team_joins_grid(career, stored, is_ai=False,
+                                    owner_player_id=player_id)
+    if not ok:
+        return False, why, None
+    for d, slot in zip(picked, ("driver1_id", "driver2_id")):
+        d["status"] = "f1"
+        d["team_id"] = team["id"]
+        d["contract_left"] = 1
+        d["academy_team_id"] = None
+        team[slot] = d["id"]
+    return True, f"{team['name']} joins the grid with you at the wheel ✓", team
+
+
+def team_leaves_grid(career, team, rng=None, reason="bot"):
+    """v0.9.0 (4/11): a team LEAVES the sport. Its drivers go to FREE
+    AGENTS (main + T&R; academy juniors lose the affiliation and stay
+    free/F2), its relations end (its customers become independent, its
+    parent loses a supplied team), and its reputation takes a HUGE dip
+    (base -25; -40 when a driver is contracted beyond the year the
+    team leaves — the team is breaking a promise, not just winding
+    down). The team record is NOT wiped: it moves to the stored pool
+    with its stats (c_wins, team_rep after the dip, is_custom,
+    colour, name) intact, so a returning team keeps them — but on
+    rejoining it returns with the DEFAULT setup (perf/money reset —
+    see team_joins_grid). Returns (ok, message)."""
+    if not any(t is team for t in career["teams"]):
+        return False, "No such team on the grid."
+    if not grid_can_leave(career):
+        return False, (f"The grid cannot drop below {GRID_MIN_TEAMS} teams.")
+    # Two-tier rep dip: heavier when a MAIN driver is contracted
+    # beyond the year the team leaves (contract_left > 1 means the
+    # contract runs past the current season — the team is breaking a
+    # promise, not just winding down). T&R drivers do not count
+    # toward the tier ("both drivers" = the two main drivers).
+    drivers = team_drivers(career, team) + team_tr_drivers(career, team)
+    beyond = any((d.get("contract_left") or 0) > 1
+                 for d in team_drivers(career, team))
+    dip = LEAVE_REP_DIP_HEAVY if beyond else LEAVE_REP_DIP
+    adjust_team_rep(team, dip)
+    # Drivers to free agents (championship points follow the driver;
+    # the points they scored FOR this team stay banked with it).
+    for d in list(drivers):
+        _release_driver(career, d, team)
+        if team.get("driver1_id") == d["id"]:
+            team["driver1_id"] = None
+        if team.get("driver2_id") == d["id"]:
+            team["driver2_id"] = None
+        if d.get("f2_tr"):
+            d["status"] = "f2"
+            d["f2_tr"] = False
+        else:
+            d["status"] = "free"
+    # Academy juniors lose the affiliation (they stay free/F2).
+    for d in team_academy_drivers(career, team):
+        d["academy_team_id"] = None
+    # Relations end: the teams it supplies become independent, and
+    # its own supplier link (if any) is cut. Pending proposals
+    # involving the team expire with it.
+    for supplied in supplied_teams(career, team):
+        _end_relation(career, supplied)
+    if team.get("supplier_id"):
+        _end_relation(career, team)
+    career["relation_proposals"] = [
+        p for p in (career.get("relation_proposals") or [])
+        if p.get("proposer_team_id") != team["id"]
+        and p.get("target_team_id") != team["id"]]
+    # Clear the racing state (the record keeps its stats).
+    team["supplier_id"] = None
+    team["supplier_name"] = None
+    team["sup_stage"] = 0
+    team["relation_years"] = 0
+    team["wanted"] = []
+    team["break_notice"] = None
+    team["junior_share_last_race"] = 0.0
+    team["junior_share_season"] = 0.0
+    team["junior_share_received_last_race"] = 0.0
+    team["junior_share_received_season"] = 0.0
+    team["tuning"] = 0
+    team["perf_res"] = 0.0
+    team["reli_res"] = 0.0
+    team["reg_research"] = 0.0
+    team["reg_total"] = 0.0
+    team["reg_adapted"] = 0.0
+    team["reg_unadapted"] = 0.0
+    team["reg_pending"] = False
+    team["points"] = 0
+    team["points_kept"] = 0
+    team["best_pos"] = None
+    team["season_wins"] = 0
+    team["best_finish_round"] = None
+    team["ai_academy_signed"] = False
+    team["activities_used"] = []
+    team["manager_assistant"] = False
+    team["assistant_paid_key"] = None
+    team["in_debt"] = False
+    team["debt_interest_last_race"] = 0.0
+    team["is_ai"] = True
+    team["owner_player_id"] = None
+    # Remove from the grid, store the record. The prev orders must
+    # not reference a team that left.
+    career["teams"] = [t for t in career["teams"] if t is not team]
+    career.setdefault("stored_teams", []).append(team)
+    career["prev_team_order"] = [
+        tid for tid in (career.get("prev_team_order") or [])
+        if tid != team["id"]]
+    if team["id"] in (career.get("wb_ready") or []):
+        career["wb_ready"].remove(team["id"])
+    (career.get("wb_offers") or {}).pop(team["id"], None)
+    log_transfer(career, f"{team['name']} leaves the sport")
+    add_media_entry(career,
+                    f"{team['name']} are leaving the sport at the end "
+                    f"of the {career.get('year')} season.",
+                    "transfer")
+    return True, f"{team['name']} leaves the sport."
+
+
+def leave_as_principal(career, player_id, leave_team_too=False):
+    """v0.9.0 (4): a PLAYER leaves their team during the winter break.
+    Principal only (the default): the team STAYS on the grid and
+    becomes AI — the player can then choose ANOTHER team, or leave
+    the lobby entirely. Manager AND team (leave_team_too=True): only
+    for a CUSTOM team (a player-chosen name + colour) — the team
+    itself leaves the sport (see team_leaves_grid) and the player is
+    teamless. A stored-team pick is a real team, so it leaves as
+    principal only, like any grid team. Returns (ok, message)."""
+    team = next((t for t in career["teams"]
+                 if t.get("owner_player_id") == player_id), None)
+    if team is None:
+        return False, "You don't have a team to leave."
+    if career.get("phase") != "winter_break":
+        return False, "Teams are only left during the winter break."
+    if leave_team_too:
+        if not team.get("is_custom"):
+            return False, (f"{team['name']} is not a custom team — only a "
+                           "custom team can leave the sport with its "
+                           "manager. Leave as principal only instead.")
+        ok, why = team_leaves_grid(career, team, reason="player")
+        if not ok:
+            return False, why
+        return True, (f"You left {team['name']} — the team leaves the "
+                      "sport with you. Pick another team, or leave the lobby.")
+    team["is_ai"] = True
+    team["owner_player_id"] = None
+    if team["id"] in (career.get("wb_ready") or []):
+        career["wb_ready"].remove(team["id"])
+    (career.get("wb_offers") or {}).pop(team["id"], None)
+    return True, (f"You left {team['name']} — the team stays on the grid "
+                  "under AI. Pick another team, or leave the lobby.")
+
+
+def _team_points_last_12_races(career, team_id):
+    """A team's points in the last 12 races (from race_history, using
+    the race rows' team_id — so a driver who left mid-season still
+    counts for the team they raced for). Returns (team_points, races)
+    where races is how many race entries were counted (fewer than 12
+    early in a career)."""
+    entries = (career.get("race_history") or [])[-12:]
+    pts = 0
+    for e in entries:
+        for row in (e.get("race") or []):
+            if row.get("team_id") == team_id:
+                pts += row.get("points") or 0
+    return pts, len(entries)
+
+
+def _team_season_positions(career, team_id):
+    """A team's constructors' position per season, most recent first:
+    the live position for the current season, then each season
+    snapshot's final order (up to 4 seasons total). Positions are
+    1-based; a season the team was not on the grid is skipped."""
+    positions = []
+    live = constructor_pos(career, team_id)
+    if live:
+        positions.append(live)
+    for snap in reversed(career.get("season_snapshots") or []):
+        if len(positions) >= 4:
+            break
+        teams = snap.get("teams") or []
+        for i, t in enumerate(teams, start=1):
+            if t.get("id") == team_id:
+                positions.append(i)
+                break
+    return positions
+
+
+def team_leave_probability(career, team):
+    """v0.9.0 (4): the per-winter-break probability (0.0-0.08) that a
+    team leaves the sport — from constructors' position + the 12-race
+    average + the 4-season average + the rate of change. Teams tend
+    to stick when they are frontrunners / midfielders or showing
+    improvement; leaving is a LOW probability, at most 8% in the
+    worst cases. Builder's formula, correctable:
+    - position (current season): the grid in thirds — the top third
+      0.00, the middle third 0.01, the bottom third 0.05 (so on an
+      11-team grid P1-P3 0.00, P4-P7 0.01, P8-P11 0.05).
+    - 12-race average: the team's points per race over the last 12
+      races vs the grid's average over the same races — below the
+      grid average +0.01, above it -0.01.
+    - 4-season average: the team's average constructors' position
+      over the last 4 seasons (live + snapshots) vs its current
+      position — currently WORSE than its average (declining) +0.01,
+      currently BETTER (improving) -0.01.
+    - rate of change: the team's points per race in the most recent
+      6 races vs the 6 before them — declining +0.01, improving
+      -0.01.
+    Clamped to [0, 0.08]. The worst case (P12, below average,
+    declining on both trends) is exactly 0.08; a frontrunner is 0."""
+    pos = constructor_pos(career, team["id"])
+    n = len(career["teams"])
+    if pos <= max(1, n // 3):
+        base = 0.0
+    elif pos <= max(2, (2 * n) // 3):
+        base = 0.01
+    else:
+        base = 0.05
+    # 12-race average vs the grid average.
+    pts, races = _team_points_last_12_races(career, team["id"])
+    avg = pts / races if races else 0.0
+    total = sum(_team_points_last_12_races(career, t["id"])[0]
+                for t in career["teams"])
+    grid_avg = (total / races / max(1, len(career["teams"]))) if races else 0.0
+    adj = 0.01 if avg < grid_avg else (-0.01 if avg > grid_avg else 0.0)
+    # 4-season average position vs the current position.
+    positions = _team_season_positions(career, team["id"])
+    if len(positions) >= 2:
+        season_avg = sum(positions[1:]) / len(positions[1:])
+        if pos > season_avg:
+            adj += 0.01  # declining vs its own history
+        elif pos < season_avg:
+            adj -= 0.01  # improving vs its own history
+    # Rate of change: last 6 races vs the 6 before them.
+    entries = (career.get("race_history") or [])[-12:]
+    if len(entries) >= 12:
+        def _pts_in(es):
+            return sum((row.get("points") or 0)
+                       for e in es for row in (e.get("race") or [])
+                       if row.get("team_id") == team["id"])
+        recent = _pts_in(entries[6:])
+        earlier = _pts_in(entries[:6])
+        if recent < earlier:
+            adj += 0.01
+        elif recent > earlier:
+            adj -= 0.01
+    return min(LEAVE_PROB_MAX, max(0.0, base + adj))
+
+
+def bot_team_leave_roll(career, rng=None):
+    """v0.9.0 (4/13): at the opening of a winter-break round, each BOT
+    team rolls to leave the sport — the per-break probability (see
+    team_leave_probability) spread EVENLY across the three WB rounds
+    (per-round probability = total / 3, rolled each round), so a team
+    can leave in ANY of the three rounds. The grid minimum (10) gates
+    it, and the roll runs once per round (see leave_roll_done).
+    Returns the list of teams that left."""
+    rng = rng or random
+    # v0.9.0 (4/13): the roll only runs when the career has at least
+    # one human-owned team — a bot-only career is a simulation (no
+    # player to inform), and a random leave there would make
+    # season-playing tests non-deterministic. The cheats
+    # force-join/leave queue is explicit and is NOT gated this way.
+    if not any(t.get("owner_player_id") for t in career.get("teams") or []):
+        return []
+    key = f"{career.get('year')}WB{career.get('wb_round') or 1}"
+    if career.get("leave_roll_done") == key:
+        return []
+    career["leave_roll_done"] = key
+    left = []
+    for team in list(career["teams"]):
+        if not team.get("is_ai"):
+            continue
+        if not grid_can_leave(career):
+            break
+        p = team_leave_probability(career, team)
+        if p <= 0:
+            continue
+        if rng.random() < p / WINTER_BREAK_ROUNDS:
+            ok, _why = team_leaves_grid(career, team, rng=rng, reason="bot")
+            if ok:
+                left.append(team)
+    return left
+
+
+def process_cheat_grid_queue(career, rng=None):
+    """v0.9.0 (14): apply the queued cheats-forced grid changes at the
+    winter-break open (wb_round 1) — a forced bot join (from the
+    stored pool) or a forced leave (from the grid). A change the grid
+    bounds block (join at 12, leave at 10) is dropped with a media
+    entry, not carried to the next break. Returns the messages."""
+    rng = rng or random
+    queue = list(career.get("cheat_grid_queue") or [])
+    career["cheat_grid_queue"] = []
+    msgs = []
+    for item in queue:
+        if item.get("kind") == "join":
+            stored = stored_team_by_name(career, item.get("ref"))
+            if not stored:
+                msgs.append(f"Cheat: {item.get('ref')} is not a stored team.")
+                continue
+            ok, why, _t = team_joins_grid(career, stored, is_ai=True,
+                                          owner_player_id=None, rng=rng)
+            msgs.append(f"Cheat: {why}" if ok else f"Cheat: {why}")
+            if not ok:
+                add_media_entry(
+                    career,
+                    f"{item.get('ref')} could not join the grid "
+                    f"({why}).",
+                    "transfer")
+        elif item.get("kind") == "leave":
+            team = get_team(career, item.get("ref"))
+            if not team:
+                msgs.append(f"Cheat: no team {item.get('ref')} on the grid.")
+                continue
+            ok, why = team_leaves_grid(career, team, rng=rng, reason="cheat")
+            msgs.append(f"Cheat: {why}" if ok else f"Cheat: {why}")
+            if not ok:
+                add_media_entry(
+                    career,
+                    f"{team['name']} could not leave the grid ({why}).",
+                    "transfer")
+    return msgs
+
+
+def cheat_force_grid(career, ref, join, rng=None):
+    """v0.9.0 (14): force a new bot team to join (from the stored
+    pool) or leave (from the grid) at the EARLIEST time — immediately
+    if the career is in a winter break now, otherwise queued for the
+    next winter-break open (see process_cheat_grid_queue). The grid
+    bounds still apply (join blocked at 12, leave blocked at 10).
+    Returns (ok, message)."""
+    rng = rng or random
+    if career.get("phase") == "winter_break":
+        if join:
+            stored = stored_team_by_name(career, ref)
+            if not stored:
+                return False, f"No stored team {ref}."
+            ok, why, _t = team_joins_grid(career, stored, is_ai=True,
+                                          owner_player_id=None, rng=rng)
+            return ok, f"Cheat: {why}" if ok else why
+        team = next((t for t in career["teams"] if t["name"] == ref), None)
+        if not team:
+            return False, f"No team {ref} on the grid."
+        ok, why = team_leaves_grid(career, team, rng=rng, reason="cheat")
+        return ok, f"Cheat: {why}" if ok else why
+    career.setdefault("cheat_grid_queue", []).append(
+        {"kind": "join" if join else "leave", "ref": ref})
+    what = "join" if join else "leave"
+    return True, (f"Cheat: {ref} will {what} the grid at the next "
+                  "winter break.")
 
 
 # ---------------------------------------------------------------------------
@@ -3588,15 +4124,20 @@ def promote_junior_driver(career, parent_team_id, junior_driver_id,
         slot = "driver1_id" if seat == 1 else "driver2_id"
         occupant = get_driver(career, parent[slot]) if parent[slot] else None
         if occupant is not None:
-            if swap_driver_id:
-                swap = get_driver(career, swap_driver_id)
-                if (not swap or swap.get("team_id") != parent["id"]
-                        or swap.get("status") not in ("f1", "tr")):
-                    return False, "The swap driver must be one of your main or T&R drivers."
-                if swap["id"] == d["id"]:
-                    return False, "A driver cannot swap with themself."
-            else:
-                swap = occupant
+            # v0.9.0 (7): the swap partner is ALWAYS the seat's
+            # occupant — the old picker let the player name a
+            # DIFFERENT driver (e.g. the Seat 2 driver for a Seat 1
+            # move), and the occupant was then orphaned: _attach
+            # overwrote the seat, leaving the occupant with status
+            # "f1" and a team_id but no seat — the "disappearing"
+            # driver. A swap_driver_id that is not the occupant is
+            # refused outright now; the picker shows "Seat 1
+            # (Name)" so the player always sees who they swap with.
+            if swap_driver_id and swap_driver_id != occupant["id"]:
+                return False, (f"The driver swapping out of Seat {seat} "
+                               f"is {occupant['name']} — pick the seat, "
+                               "not a different driver.")
+            swap = occupant
     elif swap_driver_id:
         return False, "T&R has no seat limit — no swap is needed to move a driver there."
     # v0.7.3: a junior driver still racing in F2 (status "f2", or a
@@ -3642,6 +4183,171 @@ def promote_junior_driver(career, parent_team_id, junior_driver_id,
         f"{parent['name']} ({target_label})")
     return True, (f"{d['name']} promoted to {target_label} at "
                   f"{parent['name']} ✓")
+
+
+def force_junior_lineup(career, parent_team_id, driver_id, target,
+                        rng=None):
+    """v0.9.0 (8): the parent team FORCES a driver transfer into/out
+    of its junior team — skipping the junior team's own decision
+    (if the parent opts not to force, the junior team decides for
+    itself, as before). Costs a $0.5M BRIBE, paid TO the junior team;
+    the junior team still pays the driver's salary from then on.
+    Works on a HUMAN or a bot junior team (the junior team is never
+    asked). target is ("seat", 1|2), ("tr", None) or ("release", None):
+    - INTO: the driver (a free agent, an F2 driver, or one of the
+      parent's own main/T&R drivers) moves into the junior team's
+      seat/T&R slot. An occupant of that slot is released to free
+      agents — no break fee, the bribe is the price of the forced
+      move. An F2 driver can only take a MAIN seat in the winter
+      break (same rule as promotions); T&R is fine mid-season.
+    - OUT (release): a driver currently on the junior team is
+      released to free agents. The $0.5M bribe is still paid to the
+      junior team (the price of overriding its autonomy).
+    A driver already on the junior team cannot be "forced in" to
+    another junior slot (that is the junior team's own reshuffle) —
+    pick Release to force them out. The driver is forced: no
+    acceptance roll, no refusal. The junior team gets a notice and
+    the move is logged in Transfers + Media."""
+    parent = get_team(career, parent_team_id)
+    if not parent:
+        return False, "No such team."
+    junior = junior_team_of(career, parent)
+    if junior is None:
+        return False, ("You don't supply a junior team — forcing a "
+                       "lineup is for your junior team's drivers.")
+    if career.get("phase") not in ("round", "winter_break"):
+        return False, "You can only force a lineup between races."
+    d = get_driver(career, driver_id)
+    if not d:
+        return False, "No such driver."
+    # v0.7.1: an ill driver is recovering, not available to be moved.
+    if d.get("ill_until_round"):
+        return False, (f"{d['name']} is {d.get('ill_label') or 'ill'} and "
+                       f"cannot be moved while they recover.")
+    if not (isinstance(target, (tuple, list)) and len(target) == 2):
+        return False, "Pick a seat, T&R, or Release for the driver."
+    kind, seat = target[0], target[1]
+    if kind == "seat" and seat not in (1, 2):
+        return False, "Seat must be 1 or 2."
+    if kind not in ("seat", "tr", "release"):
+        return False, "Target must be a main seat, T&R, or Release."
+    junior_slot = _driver_slot(career, junior, d)
+    # v0.7.3: an F2 driver holding a T&R contract (f2_tr) is on the
+    # team's T&R roster, but _driver_slot does not recognise them
+    # (their status is "f2", not "tr") — treat them as T&R here.
+    if junior_slot is None and d.get("f2_tr") \
+            and d.get("team_id") == junior["id"]:
+        junior_slot = ("tr", None)
+    on_junior = junior_slot is not None and junior_slot[0] in ("seat", "tr")
+    parent_slot = _driver_slot(career, parent, d)
+    if parent_slot is None and d.get("f2_tr") \
+            and d.get("team_id") == parent["id"]:
+        parent_slot = ("tr", None)
+    on_parent = parent_slot is not None and parent_slot[0] in ("seat", "tr")
+    is_free_or_f2 = d.get("status") in ("free", "f2") \
+        and not d.get("team_id")
+    if kind == "release":
+        if not on_junior:
+            return False, (f"{d['name']} is not on {junior['name']} — "
+                           "only a junior-team driver can be forced out.")
+    else:
+        if on_junior:
+            return False, (f"{d['name']} is already on {junior['name']} — "
+                           "pick Release to force them out, or pick a "
+                           "driver from elsewhere to force in.")
+        if not (on_parent or is_free_or_f2):
+            return False, (f"{d['name']} is not available — pick a free "
+                           "agent, an F2 driver, or one of your own drivers.")
+        # v0.7.3: an F2 driver can only take a main seat once their
+        # F2 season is over (the winter break); mid-season they may
+        # only move to T&R.
+        if kind == "seat" and (d.get("status") == "f2" or d.get("f2_tr")) \
+                and career.get("phase") != "winter_break":
+            return False, (f"{d['name']} is still racing in F2 — they can "
+                           f"only join {junior['name']} as Test & Reserve "
+                           "until the F2 season ends.")
+    # The bribe — the parent must afford it.
+    if float(parent.get("money") or 0.0) < JUNIOR_FORCE_BRIBE:
+        return False, (f"Forcing a lineup costs ${JUNIOR_FORCE_BRIBE:.2f}M — "
+                       f"{parent['name']} only has "
+                       f"${float(parent.get('money') or 0.0):.2f}M.")
+    parent["money"] = round(float(parent["money"]) - JUNIOR_FORCE_BRIBE, 2)
+    junior["money"] = round(float(junior["money"]) + JUNIOR_FORCE_BRIBE, 2)
+
+    def _force_out(driver, team, slot):
+        """Release a driver to free agents (no break fee — the bribe
+        is the price). A T&R driver still racing in F2 goes back to
+        plain F2; everyone else becomes a free agent."""
+        _release_driver(career, driver, team)
+        if team.get("driver1_id") == driver["id"]:
+            team["driver1_id"] = None
+        if team.get("driver2_id") == driver["id"]:
+            team["driver2_id"] = None
+        if driver.get("f2_tr"):
+            driver["status"] = "f2"
+            driver["f2_tr"] = False
+        else:
+            driver["status"] = "free"
+
+    if kind == "release":
+        _force_out(d, junior, junior_slot)
+        _recompute_team_points(career, junior)
+        log_transfer(career,
+                     f"{d['name']} was forced out of {junior['name']} "
+                     f"by {parent['name']} (released to free agents)")
+        add_media_entry(
+            career,
+            f"{parent['name']} have forced {d['name']} out of "
+            f"{junior['name']} — the driver is a free agent.",
+            "transfer")
+        (career.setdefault("team_notices", []).append({
+            "team_id": junior["id"],
+            "text": (f"{parent['name']} forced {d['name']} out of your "
+                     "lineup (released to free agents). "
+                     f"${JUNIOR_FORCE_BRIBE:.2f}M bribe received."),
+            "year": career.get("year"), "round": career.get("round")}))
+        return True, (f"{d['name']} was forced out of {junior['name']} "
+                      f"(released to free agents) ✓ — "
+                      f"${JUNIOR_FORCE_BRIBE:.2f}M bribe paid to "
+                      f"{junior['name']}.")
+    # INTO: free the target slot first (its occupant is released).
+    displaced = None
+    if kind == "seat":
+        slot = "driver1_id" if seat == 1 else "driver2_id"
+        occupant = get_driver(career, junior[slot]) if junior[slot] else None
+        if occupant is not None:
+            displaced = occupant
+            _force_out(occupant, junior, ("seat", seat))
+    # Detach the driver from where they are (a parent seat/T&R, or
+    # nothing for a free/F2 driver).
+    if on_parent:
+        _detach_driver(career, d, parent, parent_slot)
+    _attach_driver(career, d, junior,
+                   ("seat", seat) if kind == "seat" else ("tr", None))
+    _recompute_team_points(career, parent)
+    _recompute_team_points(career, junior)
+    target_label = f"Seat {seat}" if kind == "seat" else "Test & Reserve"
+    log_transfer(career,
+                 f"{d['name']} was forced into {junior['name']} by "
+                 f"{parent['name']} ({target_label})"
+                 + (f" — {displaced['name']} released to free agents"
+                    if displaced else ""))
+    add_media_entry(
+        career,
+        f"{parent['name']} have forced {d['name']} into "
+        f"{junior['name']} ({target_label}) — the junior team had no "
+        "say in it.",
+        "transfer")
+    (career.setdefault("team_notices", []).append({
+        "team_id": junior["id"],
+        "text": (f"{parent['name']} forced {d['name']} into your lineup "
+                 f"({target_label}). "
+                 f"${JUNIOR_FORCE_BRIBE:.2f}M bribe received — you pay "
+                 "their salary from now on."),
+        "year": career.get("year"), "round": career.get("round")}))
+    return True, (f"{d['name']} was forced into {junior['name']} "
+                  f"({target_label}) ✓ — ${JUNIOR_FORCE_BRIBE:.2f}M bribe "
+                  f"paid to {junior['name']}.")
 
 
 def _recompute_team_points(career, team):
@@ -3772,6 +4478,117 @@ def bot_academy_step(career, team, rng=None, salaries=0.0, charges=0.0,
                 team["ai_academy_signed"] = True
 
 
+# ---------------------------------------------------------------------------
+# v0.9.0 (1/18): manager assistant payment + debt interest helpers.
+# ---------------------------------------------------------------------------
+
+def queue_popup(career, team_id, title, message):
+    """Queue a pop-up for the owning player — the server drains
+    career["pending_popups"] after each broadcast and sends each one
+    to the owning player's browser (see server.broadcast). Transient:
+    never saved (see save_career) and never broadcast (see
+    public_state). Used for the assistant payment pop-up and the
+    debt warning."""
+    career.setdefault("pending_popups", []).append(
+        {"team_id": team_id, "title": title, "message": message})
+
+
+def standard_setup_perf(career):
+    """The standard joining perf — what a custom team starts at (from
+    Main.py create_custom_team): (best + 5 x worst) / 6, heavily
+    weighted to the back of the grid, so a new team starts as a
+    backmarker. Used by every joining path (player or bot)."""
+    perfs = sorted([t["perf"] for t in career["teams"]], reverse=True)
+    if not perfs:
+        return 150.0
+    return (perfs[0] + 5 * perfs[-1]) / 6.0
+
+
+def debt_interest_per_race(career, team, balance=None):
+    """v0.9.0 (18): the interest due this race on a negative balance —
+    5% of the debt, per race. balance is the balance to charge on: the
+    money loop passes the balance the team carried INTO the race
+    weekend (captured at the top of run_race_weekend, before the race
+    prize / EPRG income lands — so the income cannot hide the debt).
+    The default (no balance given) is the team's current money — the
+    prospective figure the Finances tab shows. $0 when the balance is
+    not negative."""
+    if balance is None:
+        balance = float(team.get("money") or 0.0)
+    if balance >= 0:
+        return 0.0
+    return round(-balance * DEBT_INTEREST_RATE_PER_RACE, 2)
+
+
+def assistant_cost_per_race(career, team):
+    """v0.9.0 (1): the manager assistant's per-race cost — $0.2M when
+    the toggle is on for a human-owned team, $0 otherwise."""
+    if team.get("manager_assistant") and team.get("owner_player_id"):
+        return ASSISTANT_COST_PER_RACE
+    return 0.0
+
+
+def per_race_charges_total(career, team):
+    """v0.9.0 (1/18): EVERYTHING a team pays per race on top of main +
+    T&R salaries — the extra charges (T&R fine, academy stipends,
+    academy fine) + the manager assistant cost + the debt interest.
+    The bot AI plans on this total (ai_act) and the Finances net is
+    built from it, so the interest is always counted where spending
+    is decided."""
+    return round(
+        extra_charges_per_race(career, team)["total"]
+        + assistant_cost_per_race(career, team)
+        + debt_interest_per_race(career, team), 2)
+
+
+def mark_debt(career, team):
+    """v0.9.0 (18): update a team's debt flag after its money moved.
+    Returns True when the team JUST went negative (the flag flipped
+    from False to True) — the caller queues the warning pop-up then.
+    Returns False when the team was already in debt, or is not in
+    debt (the flag clears when the balance is back at $0 or above)."""
+    in_debt = float(team.get("money") or 0.0) < 0
+    was = bool(team.get("in_debt"))
+    team["in_debt"] = in_debt
+    return in_debt and not was
+
+
+def charge_assistant(career, team):
+    """v0.9.0 (1): charge a human team $0.2M for the manager assistant
+    for the CURRENT round — at the start of the round (called from
+    open_new_round) or when the player toggles it on mid-round (called
+    from set_manager_assistant). The round key stops double-charging:
+    a round is only ever paid for once, however the toggle flips. A
+    payment pop-up is queued at EVERY charge. If the team cannot
+    afford it, the charge still goes through (money may go NEGATIVE —
+    an explicit exception to the $0 money floor) and the toggle AUTO-
+    DISABLES, with a note saying it was disabled because the team
+    could not afford it. Returns (charged, message)."""
+    if not team.get("manager_assistant") or not team.get("owner_player_id"):
+        return False, ""
+    key = _activity_round_key(career)
+    if team.get("assistant_paid_key") == key:
+        return False, ""
+    team["assistant_paid_key"] = key
+    # The money is NOT rounded here — the money loop never rounds
+    # money either, and rounding a $0.2M charge to 2dp drifts the
+    # balance by up to $0.005 vs an identical team without the
+    # charge (round(13.695 − 0.2, 2) = 13.5, not 13.495).
+    team["money"] = float(team.get("money") or 0.0) - ASSISTANT_COST_PER_RACE
+    msg = (f"Manager assistant: ${ASSISTANT_COST_PER_RACE:.2f}M charged "
+           f"for this round — balance ${team['money']:.2f}M.")
+    if team["money"] < 0:
+        team["manager_assistant"] = False
+        msg += (" The assistant has been DISABLED because the team "
+                "could not afford it.")
+    if mark_debt(career, team):
+        msg += (" Your team is now in debt — interest of "
+                f"{int(DEBT_INTEREST_RATE_PER_RACE * 100)}% per race "
+                "applies until the balance is back above $0.")
+    queue_popup(career, team["id"], "Manager assistant — payment", msg)
+    return True, msg
+
+
 def set_manager_assistant(career, team_id, on):
     """v0.8.5: flip the manager assistant toggle for a team (per-team,
     persisted). When on, the bot auto-manages the team's academy
@@ -3785,9 +4602,19 @@ def set_manager_assistant(career, team_id, on):
         return False, "No such team."
     team["manager_assistant"] = bool(on)
     if on:
-        return True, ("Manager assistant ON — your academy is "
-                      "auto-managed and you will get its three best "
-                      "next moves each round ($0.2M/race).")
+        msg = ("Manager assistant ON — your academy is "
+               "auto-managed and you will get its three best "
+               "next moves each round ($0.2M/race).")
+        # v0.9.0 (1): toggling on mid-round still pays for that
+        # round's tips — charge now, unless the round is already
+        # paid for (toggled off and back on) or this is the winter
+        # break (no race this round — the next round-1 charge
+        # covers it). The charge itself queues the payment pop-up.
+        if career.get("phase") in ("round", "qual_results", "race_results"):
+            charged, charge_msg = charge_assistant(career, team)
+            if charged:
+                msg += " " + charge_msg
+        return True, msg
     return True, "Manager assistant OFF — no more charges or auto-moves."
 
 
@@ -3809,7 +4636,10 @@ def assistant_academy_step(career, team, rng=None):
     if not team.get("manager_assistant"):
         return
     salaries = salary_per_round(career, team)
-    charges = extra_charges_per_race(career, team)["total"]
+    # v0.9.0 (18): the assistant's affordability uses the FULL
+    # per-race charges (extra charges + debt interest) — so a team in
+    # debt does not hire or fire academy drivers it cannot afford.
+    charges = per_race_charges_total(career, team)
     academy = team_academy_drivers(career, team)
     if (len(academy) >= ACADEMY_FINE_FREE_COUNT
             and not team.get("ai_academy_signed")
@@ -3991,8 +4821,18 @@ def ai_act(career, team, rng=None):
     # salaries AND the per-race extra charges (T&R fine, academy
     # stipends, academy fine) — otherwise a team with 4 T&R drivers
     # would spend money the fine then takes away.
-    charges = extra_charges_per_race(career, team)["total"]
+    # v0.9.0 (18): the bot is AWARE of the debt interest — the full
+    # per-race charges total (extra charges + assistant + interest)
+    # is what it plans on, so a team in debt plans on less, and a
+    # team in debt never signs a T&R driver or an academy junior or
+    # spends on research (the gates below all fail when money is
+    # below $0). Bots already never spend money they do not have
+    # (every spend refuses when amount > money); the interest is the
+    # one charge that can still push them negative, through the race
+    # money loop — and the gates below keep them from digging deeper.
+    charges = per_race_charges_total(career, team)
     temp_funds = team["money"] - salaries - charges
+    in_debt = float(team.get("money") or 0.0) < 0
     # v0.4 bot parity: fill an empty main seat before the race, from
     # the best available free agent (highest reputation). An empty
     # seat scores nothing, so this is the first priority. v0.7.3:
@@ -4032,6 +4872,7 @@ def ai_act(career, team, rng=None):
     if (not team_tr_drivers(career, team)
             and _ai_season_plan(career, team, "tr")
             and career.get("round", 1) <= 6
+            and not in_debt
             and team["money"] > salaries + charges + 10):
         young = [d for d in career["drivers"]
                  if d["status"] in ("free", "f2") and d["age"] <= 25
@@ -4462,8 +5303,15 @@ def ensure_ill_substitutes(career, rng=None):
 
 def open_new_round(career, rng=None):
     """A new round opens: bring back drivers whose illness has run
-    its course, then roll illness for the round about to be raced."""
+    its course, then roll illness for the round about to be raced.
+    v0.9.0 (1): the manager assistant is paid at the START of each
+    round, for every human-owned team with the toggle on — so the
+    tips for the round about to be raced are never free (see
+    charge_assistant)."""
     restore_ill_drivers(career)
+    for team in career["teams"]:
+        if team.get("manager_assistant") and team.get("owner_player_id"):
+            charge_assistant(career, team)
     return roll_illness(career, rng=rng)
 
 
@@ -4641,6 +5489,13 @@ def run_race_weekend(career, rng=None):
     does NOT advance here — the room goes to the qualifying results page
     first (phase 'qual_results'), and only the NEXT votes move it on."""
     rng = rng or random
+    # v0.9.0 (18): the debt each team carries INTO this weekend — the
+    # interest is 5% of it (see the money loop below). Captured before
+    # the race runs, so the race prize / EPRG income cannot hide the
+    # debt: a team that enters the weekend in the red pays interest
+    # for that race, even if the income then pulls it back above $0.
+    debt_at_weekend_start = {t["id"]: float(t.get("money") or 0.0)
+                             for t in career["teams"]}
     # v0.7.1: before anything acts, make sure every ill driver's
     # seat is covered — a substitute released, dropped or poached
     # away since the illness started gets a fresh one by the same
@@ -4781,12 +5636,28 @@ def run_race_weekend(career, rng=None):
     for team in career["teams"]:
         team["money"] -= salary_per_round(career, team)
         team["money"] -= extra_charges_per_race(career, team)["total"]
+        # v0.9.0 (18): interest on the debt carried into the weekend
+        # — 5% of the negative balance at the weekend start, charged
+        # here in the money loop alongside salaries and the other
+        # per-race charges. The debt flag / warning below is evaluated
+        # on the FINAL balance (after EPRG), so a team the income
+        # pulls back to positive is not warned. Bots pay it too.
+        interest = debt_interest_per_race(
+            career, team, balance=debt_at_weekend_start[team["id"]])
+        if interest > 0:
+            team["money"] -= interest
+        team["debt_interest_last_race"] = interest
         team["money"] += finance_estimates(pos_before[team["id"]])["eprg"]
-        # v0.8.5: the manager assistant costs $0.2M per race while it
-        # is on for a human-owned team (charged after each race
-        # completed, at race end).
-        if team.get("manager_assistant") and team.get("owner_player_id"):
-            team["money"] -= ASSISTANT_COST_PER_RACE
+        # v0.9.0 (1): the assistant is NO LONGER charged here — it is
+        # paid at the START of the round (see open_new_round /
+        # charge_assistant), so toggling it off before race end can
+        # never dodge the charge.
+        if mark_debt(career, team):
+            queue_popup(career, team["id"], "⚠️ Your team is in debt",
+                        f"{team['name']} is ${team['money']:.2f}M in debt — "
+                        f"interest of {int(DEBT_INTEREST_RATE_PER_RACE * 100)}% "
+                        "per race applies until the balance is back "
+                        "above $0. Spend carefully.")
     # Sort drivers within each team by points scored FOR this team
     # (Main.py swaps D1/D2) and re-sort the team list into
     # constructor order. v0.2.1: team_points, not championship points
@@ -5646,6 +6517,14 @@ def start_winter_break_round(career, rng=None):
     regulation R&D (adapt, then research) while the change is
     pending. Human offers are submitted by the players themselves."""
     rng = rng or random
+    # v0.9.0 (13/14): the grid changes FIRST — a cheats-forced join /
+    # leave queued for this break, and the bot teams' leaving rolls
+    # (spread evenly across the three WB rounds) — so a team that
+    # joins gets its offers in this same round, and a team that
+    # leaves frees its drivers for this round's offers.
+    if career.get("wb_round", 1) == 1:
+        process_cheat_grid_queue(career, rng=rng)
+    bot_team_leave_roll(career, rng=rng)
     for team in career["teams"]:
         if team["is_ai"]:
             bot_winter_offers(career, team, rng=rng)
@@ -6393,8 +7272,33 @@ def finances_view(career, team):
     # could differ by a cent from the displayed components. The
     # extra charges themselves stay unrounded in the payload, so
     # they still equal the sum of their components.
+    # v0.9.0 (1/18): the net ALSO subtracts the manager assistant
+    # cost ($0.2M/race while the toggle is on) and the debt interest
+    # (5% of a negative balance per race) — both are per-race
+    # charges, so they belong in the net, and the Finances tab shows
+    # them as contributors in the gains/losses table below.
     salary = round(salary_per_round(career, team), 2)
-    net_per_race = round(est["eprg"] - salary - charges["total"], 2)
+    assistant = assistant_cost_per_race(career, team)
+    interest = debt_interest_per_race(career, team)
+    net_per_race = round(
+        est["eprg"] - salary - charges["total"] - assistant - interest, 2)
+    # v0.9.0 (3): the per-race gains / losses table — the components
+    # of the net, so the numbers add up. Losses list only the charges
+    # that actually apply this race (a $0 row is noise); the net is
+    # built from the same values, so a missing row is always $0.
+    losses = [{"label": "Salaries", "amount": salary}]
+    if charges["tr_fine"]:
+        losses.append({"label": "T&R fine", "amount": charges["tr_fine"]})
+    if charges["academy_cost"]:
+        losses.append({"label": "Academy stipends",
+                       "amount": charges["academy_cost"]})
+    if charges["academy_fine"]:
+        losses.append({"label": "Academy fine",
+                       "amount": charges["academy_fine"]})
+    if assistant:
+        losses.append({"label": "Manager assistant", "amount": assistant})
+    if interest:
+        losses.append({"label": "Debt interest", "amount": interest})
     # v0.6.6: the junior income share — a junior team pays 15% of
     # its race prize to its parent after each race; a parent receives
     # it from its junior. The last-race and season figures are the
@@ -6409,6 +7313,18 @@ def finances_view(career, team):
         "epsci": est["epsci"],
         "eprg": est["eprg"],
         "net_per_race": net_per_race,
+        # v0.9.0 (1/3/18): the per-race charges, itemised for the
+        # Finances table — the assistant cost and the debt interest
+        # are per-race charges alongside the T&R fine and the academy
+        # costs (see losses, above). gains is the per-race income
+        # (EPRG); the post-season injection (EPSCI) is its own line
+        # in the table, not a per-race gain.
+        "gains": [{"label": "Per-race gains (EPRG)", "amount": est["eprg"]}],
+        "losses": losses,
+        "assistant_cost_per_race": assistant,
+        "debt_interest_per_race": interest,
+        "debt_interest_last_race": round(
+            float(team.get("debt_interest_last_race") or 0.0), 2),
         "junior_share_last_race": round(
             float(team.get("junior_share_last_race") or 0.0), 2),
         "junior_share_season": round(
@@ -6529,6 +7445,21 @@ def cheat_state(career):
         # Rows share the mini-standings shape. Drivers already in
         # the mini standings are not repeated here.
         "extra": _cheat_extra_rows(career, {d["id"] for d in drivers}),
+        # v0.9.0 (14): the grid — the stored teams available to
+        # force-join (as a bot team) and the grid teams available to
+        # force-leave, plus the bounds (at least 10, at most 12).
+        # A forced change applies at the earliest winter break (the
+        # current one, or the next).
+        "grid": {
+            "min_teams": GRID_MIN_TEAMS,
+            "max_teams": GRID_MAX_TEAMS,
+            "team_count": len(career["teams"]),
+            "stored": [{"id": t["id"], "name": t["name"],
+                        "colour": t["colour"],
+                        "c_wins": t.get("c_wins", 0)}
+                       for t in (career.get("stored_teams") or [])],
+            "queued": list(career.get("cheat_grid_queue") or []),
+        },
     }
 
 
@@ -6728,6 +7659,18 @@ def public_state(career, chart_on, viewer_team_id=None):
     # on. Each client only gets its own team's offers, attached as
     # wb_my_offers below. The wb_offers map is stripped here.
     state.pop("wb_offers", None)
+    # v0.9.0: queued pop-ups and the cheats grid queue are server-only
+    # (the pop-ups are delivered to the owning player directly; the
+    # queue is the cheats menu's business). The stored teams reach
+    # clients only as a PUBLIC view — name, colour, titles and
+    # whether the team is custom — never perf, money or team_rep.
+    state.pop("pending_popups", None)
+    state.pop("cheat_grid_queue", None)
+    state.pop("leave_roll_done", None)
+    state["stored_teams"] = [{
+        "id": t["id"], "name": t["name"], "colour": t["colour"],
+        "c_wins": t.get("c_wins", 0), "is_custom": bool(t.get("is_custom")),
+    } for t in (career.get("stored_teams") or [])]
     # v0.4: regulation raw numbers NEVER leave the server — a player
     # sees only the percentages and the money cost (reg_view), never
     # the true car performance value. Strip the raw fields from every
@@ -6747,6 +7690,11 @@ def public_state(career, chart_on, viewer_team_id=None):
         # v0.8.3: the once-per-season activity uses are private to
         # the team too (each client gets its own in my_team_public).
         team.pop("activities_used", None)
+        # v0.9.0: the assistant's paid-round key and the last-race
+        # debt interest are private bookkeeping (the Finances tab
+        # shows the interest via finances_view, in my_team_public).
+        team.pop("assistant_paid_key", None)
+        team.pop("debt_interest_last_race", None)
     # v0.4: replacement / signing costs for the viewer's team,
     # computed server-side from the exact formula the signing
     # functions charge, so the Driver Market always shows the number
