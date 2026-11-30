@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>F1 Team Manager Online — v0.9.0</title>
+<title>F1 Team Manager Online — v0.9.1</title>
 <style>
   * { box-sizing: border-box; }
   html, body { overflow-x: hidden; }
@@ -229,7 +229,7 @@
 
 <!-- ================= HOME ================= -->
 <div id="screen-home">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.0 beta</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.1 beta</span></h1>
   <p class="note">A clean online rebuild of the PyCharm F1 team-manager game. Create a room,
   pick a team, manage it through the season — and race your friends at the same time.</p>
   <div class="card">
@@ -580,9 +580,10 @@
 
 <!-- ================= MENU (v0.7.4) ================= -->
 <div id="screen-cheats" class="hidden">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.0 beta</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.1 beta</span></h1>
   <p><button id="btn-cheats-back" class="secondary">← Back</button></p>
-  <p><label><input type="checkbox" id="cheat-custom-retirements"> Custom retirements</label> <span class="note">When ON, only drivers you toggle retire at season end — normal retirements are off. Turning it OFF clears every driver toggle.</span></p>
+  <p><label><input type="checkbox" id="cheat-custom-retirements"> Custom Driver Retirements</label> <span class="note">When ON, only drivers you toggle retire at season end — normal retirements are off. Turning it OFF clears every driver toggle.</span></p>
+  <p><label><input type="checkbox" id="cheat-custom-team-retirements"> Custom Team Retirements</label> <span class="note">When ON, no team leaves the sport by itself — automatic team leaving is off and only cheats force-leave applies. Players can still choose to leave in the winter break.</span></p>
   <div class="card"><h2>Car performance</h2><div id="cheats-perf"></div></div>
   <div class="card"><h2>Finances</h2><div id="cheats-money"></div></div>
   <div class="card"><h2>Drivers' standings</h2><div id="cheats-drivers"></div></div>
@@ -827,9 +828,16 @@ function renderOverlayBody(p){
     // before v0.7.2 has no relationship data and renders plain team
     // names — no live fallback. Only the team COLOUR is still read
     // live (colours never change).
+    // v0.9.1 (10): the drivers' rows show each driver's CUMULATIVE
+    // championships AS OF this season (r.cha, from the server —
+    // the snapshot's cha for game years, derived from champion
+    // history for real years), in the SAME format as the live
+    // results (driverNameHtml's 🏆N trophy; 0 shows no trophy).
+    // The Champion History TABLE itself keeps its own trophies
+    // column and is unchanged.
     const d = seasonDetail;
     if(!d || d.year !== viewingSeason){ closePopup("season", {silent:true}); return; }
-    key = `season:${d.year}:${d.source}:${d.drivers.length}:${d.constructors.length}:${d.constructors.map(c => (c.supplier_name || "") + "/" + (c.sup_stage || 0)).join(",")}`;
+    key = `season:${d.year}:${d.source}:${d.drivers.length}:${d.constructors.length}:${d.drivers.map(r => r.cha || 0).join(",")}:${d.constructors.map(c => (c.supplier_name || "") + "/" + (c.sup_stage || 0)).join(",")}`;
     if(p.bodyKey === key) return;
     const snapById = {}, snapByName = {};
     d.constructors.forEach(c => { if(c.id) snapById[c.id] = c; snapByName[c.name] = c; });
@@ -838,7 +846,7 @@ function renderOverlayBody(p){
       const entry = (r.team_id && snapById[r.team_id]) || snapByName[r.team] || null;
       const tm = entry ? snapTeam(entry) : null;
       const col = tm ? tm.colour : null;
-      return `<tr><td>${r.pos === null || r.pos === undefined ? "NC" : r.pos}</td><td>${driverNameHtml(r.name, col, 0, !!col, col)}</td><td>${tm ? teamNameHtml(tm) : esc(r.team || "")}</td><td>${fmtPts(r.points)}</td><td>${r.wins}</td></tr>`;
+      return `<tr><td>${r.pos === null || r.pos === undefined ? "NC" : r.pos}</td><td>${driverNameHtml(r.name, col, r.cha || 0, !!col, col)}</td><td>${tm ? teamNameHtml(tm) : esc(r.team || "")}</td><td>${fmtPts(r.points)}</td><td>${r.wins}</td></tr>`;
     }).join("");
     const teamRows = d.constructors.map(r => {
       const tm = snapTeam(r);
@@ -871,7 +879,7 @@ function renderOverlayBody(p){
     if(!t || !pendingCheatTeam){ closePopup("cheat-team", {silent:true}); return; }
     key = `cheat-team:${t.id}:${t.perf}:${t.money}`;
     if(p.bodyKey === key) return;
-    html = `<p><b>${esc(t.name)}</b> — perf ${t.perf.toFixed(1)} · money ${money(t.money)}</p>
+    html = `<p><b style="color:${t.colour}">${esc(t.name)}</b> — perf ${t.perf.toFixed(1)} · money ${money(t.money)}</p>
       <p class="note">Perf is clamped to 0–400. Money cannot go below $0 (a team already in debt can only go up).</p>
       <p><label>Perf change <input id="cheat-perf-delta" type="number" step="1" value="0" style="width:90px"></label>
       <label>Money change ($M) <input id="cheat-money-delta" type="number" step="0.5" value="0" style="width:90px"></label>
@@ -889,11 +897,11 @@ function renderOverlayBody(p){
     const masterOn = !!cheatData.custom_retirements;
     key = `cheat-driver:${d.id}:${d.rating}:${d.min_rating}:${d.max_rating}:${!!d.retire_at_season_end}:${masterOn}`;
     if(p.bodyKey === key) return;
-    html = `<p><b>${driverNameHtml(d.name, d.colour, 0, false, null, d.gender)}</b> — ${esc(d.team || "")} · age ${d.age} · rating ${d.rating}</p>
+    html = `<p><b>${driverNameHtml(d.name, d.colour, 0, false, null, d.gender)}</b> — ${colouredTeamName(d.team || "")} · age ${d.age} · rating ${d.rating}</p>
       <p class="note">Rating for age ${d.age}: min ${d.min_rating} – max ${d.max_rating}. The new rating is clamped to that range.</p>
       <p><label>New rating <input id="cheat-rating" type="number" step="1" min="${d.min_rating}" max="${d.max_rating}" value="${d.rating}" style="width:90px"></label>
       <button data-cheat-driver-apply>Apply</button></p>
-      <p><label><input type="checkbox" id="cheat-retire-toggle" data-cheat-retire-toggle ${d.retire_at_season_end ? "checked" : ""} ${masterOn ? "" : "disabled"}> Retire at season end</label>${masterOn ? "" : ` <span class="note">Turn on Custom retirements at the top of the cheats menu to set this.</span>`}</p>`;
+      <p><label><input type="checkbox" id="cheat-retire-toggle" data-cheat-retire-toggle ${d.retire_at_season_end ? "checked" : ""} ${masterOn ? "" : "disabled"}> Retire at season end</label>${masterOn ? "" : ` <span class="note">Turn on Custom Driver Retirements at the top of the cheats menu to set this.</span>`}</p>`;
   }
   p.bodyKey = key;
   body.innerHTML = html;
@@ -1136,12 +1144,32 @@ function money(v){ return "$" + (v ?? 0).toFixed(2) + "M"; }
 function fmtPts(p){ const n = Number(p); return (n === Math.round(n)) ? String(Math.round(n)) : String(n); }
 function driverById(id){ if(!room || !room.career) return null; return room.career.drivers.find(d => d.id === id) || null; }
 function teamById(id){ if(!room || !room.career) return null; return room.career.teams.find(t => t.id === id) || null; }
+/* v0.9.1 (2): a DEPARTED team's colours must still resolve — the
+   colour lookups used to consult only the live grid, so a team that
+   left lost its colours in Race History, Champion History and
+   Media. teamById itself is NOT changed (some callers need a live
+   team, semantically); these helpers consult the stored-teams pool
+   too, and are what history views use. */
+function teamByIdOrStored(id){
+  if(!id) return null;
+  return teamById(id)
+    || (room && room.career ? (room.career.stored_teams || []).find(t => t.id === id) || null : null);
+}
+function anyTeamByIdOrName(id, name){
+  if(id){
+    const t = teamByIdOrStored(id);
+    if(t) return t;
+  }
+  if(!name || !room || !room.career) return null;
+  return room.career.teams.find(t => t.name === name)
+    || (room.career.stored_teams || []).find(t => t.name === name) || null;
+}
 /* v0.2.1: the team shown for a driver in the standings — their current
    team, or, for a free agent with points, the last team they raced for
    (like real F1). Exposed for the automated tests (see tests/test_f1.py). */
 function standingTeamFor(d){
   if(!d) return null;
-  return teamById(d.team_id) || teamById(d.last_team_id) || null;
+  return teamByIdOrStored(d.team_id) || teamByIdOrStored(d.last_team_id) || null;
 }
 
 /* v0.1 driver-name styling, from Matthew's PyCharm screenshots: first name
@@ -1184,6 +1212,14 @@ function driverNameHtml(name, teamColour, cha, withBar, barColour, gender){
   const trophy = cha ? ` <span class="trophy" title="${cha} world title${cha > 1 ? "s" : ""}">🏆${cha}</span>` : "";
   return `${bar}<span>${esc(f.first)}</span> <span class="surname"${style}>${esc(f.last.toUpperCase())}</span>${genderBadge(name, gender)}${trophy}`;
 }
+/* v0.9.1 (6): a team name in its colour when only the NAME is known
+   (winter-break review rows, lobby pills, cheats tables) — live team
+   first, then a stored (departed) team, then plain. */
+function colouredTeamName(name){
+  if(!name) return "";
+  const t = anyTeamByIdOrName(null, name);
+  return t ? `<span style="color:${t.colour}; font-weight:700">${esc(name)}</span>` : esc(name);
+}
 /* Team name in team colour, supplier suffix in the supplier's colour
    (e.g. McLaren-Mercedes). The supplier is a constructor team, resolved
    through supplier_id; a custom team has no supplier. v0.6.5: a junior
@@ -1215,8 +1251,8 @@ function styleNames(text){
   if(!c) return esc(text);
   const subs = [];
   for(const d of (c.drivers || [])){
-    const tm = d.team_id ? teamById(d.team_id) : null;
-    const last = d.last_team_id ? teamById(d.last_team_id) : null;
+    const tm = d.team_id ? teamByIdOrStored(d.team_id) : null;
+    const last = d.last_team_id ? teamByIdOrStored(d.last_team_id) : null;
     const col = tm ? tm.colour : (last ? last.colour : null);
     const f = splitName(d.name);
     if(!f.last) continue;
@@ -1225,6 +1261,11 @@ function styleNames(text){
     subs.push({name: f.last, html: `<span class="surname"${style}>${esc(f.last.toUpperCase())}</span>`});
   }
   for(const t of (c.teams || [])){
+    subs.push({name: t.name, html: `<span style="color:${t.colour}; font-weight:700">${esc(t.name)}</span>`});
+  }
+  // v0.9.1 (2): departed teams keep their colours in Media text
+  // too — the stored pool's names resolve like live teams'.
+  for(const t of (c.stored_teams || [])){
     subs.push({name: t.name, html: `<span style="color:${t.colour}; font-weight:700">${esc(t.name)}</span>`});
   }
   if(!subs.length) return esc(text);
@@ -1259,10 +1300,11 @@ function snapshotForYear(year){
    the live team. Returns null when the entry is missing. */
 function historyTeamObj(entry){
   if(!entry) return null;
-  const live = entry.id ? teamById(entry.id)
-    : (room && room.career ? room.career.teams.find(t => t.name === entry.name) : null);
+  const live = anyTeamByIdOrName(entry.id, entry.name);
   // v0.8.3: a historic team has no live team — fall back to its
-  // real-world colour instead of rendering plain.
+  // real-world colour instead of rendering plain. v0.9.1 (2): a
+  // DEPARTED team resolves through the stored pool first (its own
+  // colour), so its history keeps its colours.
   return { name: entry.name, colour: live ? live.colour : historicTeamColour(entry.name),
            supplier_name: entry.supplier_name || null,
            supplier_id: entry.supplier_id || null,
@@ -1297,7 +1339,9 @@ function classificationTable(rows, opts){
         || snapMap.byName[r.team] || null;
       team = historyTeamObj(entry);
     } else {
-      team = r.team_id ? teamById(r.team_id) : null;
+      // v0.9.1 (2): a team that left mid-season (winter-break
+      // departure) still resolves — stored pool included.
+      team = r.team_id ? anyTeamByIdOrName(r.team_id, r.team) : null;
     }
     const colour = team ? team.colour : null;
     const medal = r.pos === 1 ? "🥇" : r.pos === 2 ? "🥈" : r.pos === 3 ? "🥉" : "";
@@ -1341,10 +1385,10 @@ function celebrationHtml(cel){
   let html = "";
   if(cel.driver){
     html += `<h2>🏆 ${esc(cel.driver.name)} — WORLD CHAMPION ${cel.year}!</h2>` +
-      `<p>${esc(cel.driver.team)} · 🏆 x${cel.driver.trophies} career championship${cel.driver.trophies === 1 ? "" : "s"}</p>`;
+      `<p>${cel.team && cel.team.colour ? `<span style="color:${cel.team.colour}; font-weight:700">${esc(cel.driver.team)}</span>` : esc(cel.driver.team)} · 🏆 x${cel.driver.trophies} career championship${cel.driver.trophies === 1 ? "" : "s"}</p>`;
   }
   if(cel.team){
-    html += `<h2>🏆 ${esc(cel.team.name)} — CONSTRUCTORS' CHAMPIONS ${cel.year}!</h2>`;
+    html += `<h2>🏆 <span style="color:${cel.team.colour}; font-weight:700">${esc(cel.team.name)}</span> — CONSTRUCTORS' CHAMPIONS ${cel.year}!</h2>`;
   }
   // v0.8.5: how many rounds are left in the season after the race
   // just raced (stored on the celebration at detection time, so the
@@ -1453,9 +1497,10 @@ const historicTeamColours = HISTORIC_TEAM_COLOURS;
 function historicTeamColour(name){
   if(!name) return null;
   if(HISTORIC_TEAM_COLOURS[name]) return HISTORIC_TEAM_COLOURS[name];
-  const live = room && room.career
-    ? room.career.teams.find(t => t.name === name) : null;
-  return live ? live.colour : null;
+  // v0.9.1 (2): a departed team is in the stored pool, not the
+  // live grid — consult it before giving up on a colour.
+  const any = anyTeamByIdOrName(null, name);
+  return any ? any.colour : null;
 }
 function dominanceIntensity(gap, start, full){
   if(!(gap > start)) return 0;
@@ -1963,6 +2008,7 @@ document.addEventListener("keydown", musicFirstInteract);
 
 /* Exposed for the automated markup tests (see tests/test_f1.py). */
 window.F1UI = { driverNameHtml, teamNameHtml, classificationTable, splitName, standingTeamFor, driverInitials, styleNames,
+  teamByIdOrStored, anyTeamByIdOrName, colouredTeamName, historyTeamObj,
   musicPlaylist: MUSIC_PLAYLIST, f1Theme: F1_THEME, musicEffectiveVolume, musicShuffleOrder, songPopupDurationMs,
   musicErrorFallback, dominanceIntensity, dominanceTint, dominanceGradient, dominanceSideGradient, dominanceSideGradientFull,
   dominanceMiddleGradient, dominanceConStart: DOMINANCE_CON_START, dominanceConFull: DOMINANCE_CON_FULL, championshipGaps, historicTeamColours,
@@ -2069,7 +2115,7 @@ function connect(){
       // behind (e.g. "Your empty seats: 2" after a signing). Re-render
       // the current screen now that myTeam is fresh.
       renderAll();
-    } else if(m.type === "rumours"){ const box = $("rumours-box"); if(box){ let lastCat = null; const rows = (m.rumours || []).map(r => { const tm = room.career ? room.career.teams.find(t => t.name === r.team) : null; const head = (r.category && r.category !== lastCat) ? `<tr><th colspan="4" style="text-align:left">${esc(r.category)}</th></tr>` : ""; lastCat = r.category || lastCat; return head + `<tr><td>${driverNameHtml(r.driver, tm ? tm.colour : null, 0, false, null, r.gender)}</td><td>${tm ? teamNameHtml(tm) : esc(r.team)}</td><td>${r.age}</td><td>${r.chance}%</td></tr>`; }).join(""); box.innerHTML = rows ? `<div class="table-scroll"><table><tr><th>Driver</th><th>Team</th><th>Age</th><th>Retire chance</th></tr>${rows}</table></div>` : `<p class="note">No driver is likely to retire — every driver is under 30 or in a good position.</p>`; }
+    } else if(m.type === "rumours"){ const box = $("rumours-box"); if(box){ let lastCat = null; const rows = (m.rumours || []).map(r => { const tm = room.career ? anyTeamByIdOrName(null, r.team) : null; const head = (r.category && r.category !== lastCat) ? `<tr><th colspan="4" style="text-align:left">${esc(r.category)}</th></tr>` : ""; lastCat = r.category || lastCat; return head + `<tr><td>${driverNameHtml(r.driver, tm ? tm.colour : null, 0, false, null, r.gender)}</td><td>${tm ? teamNameHtml(tm) : esc(r.team)}</td><td>${r.age}</td><td>${r.chance}%</td></tr>`; }).join(""); box.innerHTML = rows ? `<div class="table-scroll"><table><tr><th>Driver</th><th>Team</th><th>Age</th><th>Retire chance</th></tr>${rows}</table></div>` : `<p class="note">No driver is likely to retire — every driver is under 30 or in a good position.</p>`; }
     } else if(m.type === "gate"){ openInfo("Cannot advance yet", m.message);
     } else if(m.type === "popup"){ openInfo(m.title || "Notice", m.message);
     } else if(m.type === "season_detail"){ seasonDetail = m.detail; viewingSeason = m.detail.year; syncOverlays();
@@ -2246,7 +2292,7 @@ function renderLobby(){
   $("lobby-chart").checked = room.chart_on;
   $("lobby-players").innerHTML = "<h3>Players</h3>" + room.players.map(p => {
     const kick = (isHost && p.player_id !== myId) ? ` <button class="danger" data-kick="${p.player_id}">Kick</button>` : "";
-    return `<span class="pill"><span class="colour-dot" style="background:${p.colour}"></span>${esc(p.nickname)}${p.player_id === room.host_id ? " 👑" : ""}${p.connected ? "" : " (away)"}${p.team_name ? " — " + esc(p.team_name) : ""}</span>${kick}`;
+    return `<span class="pill"><span class="colour-dot" style="background:${p.colour}"></span>${esc(p.nickname)}${p.player_id === room.host_id ? " 👑" : ""}${p.connected ? "" : " (away)"}${p.team_name ? " — " + (p.colour ? `<span style="color:${p.colour}; font-weight:700">${esc(p.team_name)}</span>` : esc(p.team_name)) : ""}</span>${kick}`;
   }).join("");
   document.querySelectorAll("[data-kick]").forEach(b => b.onclick = () => send({type:"kick_player", player_id: b.dataset.kick}));
   $("host-career-controls").classList.toggle("hidden", !isHost);
@@ -2585,8 +2631,8 @@ function renderGame(){
       ? `<p><b>Your drivers last season:</b> ${pair.map(d => `${esc(d.name)}${genderBadge(d.name, d.gender)} — ${d.points} pts, ${d.wins} win${d.wins === 1 ? "" : "s"}, ${d.podiums} podium${d.podiums === 1 ? "" : "s"}, best P${d.best_pos === null || d.best_pos === undefined ? "—" : d.best_pos}, out-qualified teammate ${d.qual_h2h === null || d.qual_h2h === undefined ? "—" : d.qual_h2h}x`).join(" · ")}</p>`
       : "";
     if(wr && (wr.drivers || wr.teams)){
-      const top5 = (wr.drivers || []).slice(0, 5).map((d, i) => `${i + 1}. ${esc(d.name)}${genderBadge(d.name, d.gender)} (${esc(d.team || "")}) ${d.points} pts${d.wins ? `, ${d.wins} win${d.wins === 1 ? "" : "s"}` : ""}`).join(" · ");
-      const top3 = (wr.teams || []).slice(0, 3).map((t, i) => `${i + 1}. ${esc(t.name)} ${t.points} pts`).join(" · ");
+      const top5 = (wr.drivers || []).slice(0, 5).map((d, i) => `${i + 1}. ${esc(d.name)}${genderBadge(d.name, d.gender)} (${colouredTeamName(d.team || "")}) ${d.points} pts${d.wins ? `, ${d.wins} win${d.wins === 1 ? "" : "s"}` : ""}`).join(" · ");
+      const top3 = (wr.teams || []).slice(0, 3).map((t, i) => `${i + 1}. ${colouredTeamName(t.name)} ${t.points} pts`).join(" · ");
       $("winter-review").innerHTML = `<h3>Last season (${wr.year}) — final standings</h3>` +
         `<p class="note">Drivers: ${top5}.</p>` +
         `<p class="note">Constructors: ${top3}.</p>${h2hLine(wr.head_to_head || [])}` +
@@ -2594,7 +2640,7 @@ function renderGame(){
     } else if(ls && ls.drivers && ls.teams){
       const myDrivers = myTeam ? (myTeam.drivers || []).map(d => d.id) : [];
       const mine = ls.drivers.filter(d => myDrivers.includes(d.id));
-      const top3 = ls.teams.slice(0, 3).map((t, i) => `${i + 1}. ${esc(t.name)} ${t.points} pts`).join(" · ");
+      const top3 = ls.teams.slice(0, 3).map((t, i) => `${i + 1}. ${colouredTeamName(t.name)} ${t.points} pts`).join(" · ");
       $("winter-review").innerHTML = `<h3>Last season (${ls.year}) — final standings</h3>` +
         `<p class="note">Constructors: ${top3}.</p>${h2hLine(mine)}` +
         `<p class="note">Full standings are in the Standings tab. Last-minute regulation R&amp;D is in the Research tab.</p>`;
@@ -2612,8 +2658,8 @@ function renderGame(){
   if(c.phase === "round"){
     const adv = c.advanced || [];
     const humans = c.teams.filter(t => t.owner_player_id);
-    const ready = humans.filter(t => adv.includes(t.id)).map(t => esc(t.name));
-    const waiting = humans.filter(t => !adv.includes(t.id)).map(t => esc(t.name));
+    const ready = humans.filter(t => adv.includes(t.id)).map(t => teamNameHtml(t));
+    const waiting = humans.filter(t => !adv.includes(t.id)).map(t => teamNameHtml(t));
     $("advanced-list").innerHTML =
       (ready.length ? `<span class="pill adv">Ready: ${ready.join(", ")} ✓</span>` : "") +
       (waiting.length ? `<span class="pill wait">Waiting for: ${waiting.join(", ")}</span>` : "");
@@ -2667,7 +2713,7 @@ function renderMyTeam(){
   // latest two show at the top of the dashboard (all of them are in
   // the Drivers tab).
   const dashMsgs = (t.driver_messages || []).slice(-2).reverse().map(m => `<br><span class="note">💬 <b>${esc(m.driver)}</b>: &ldquo;${esc(m.text)}&rdquo;</span>`).join("");
-  $("my-team").innerHTML = `<span class="colour-dot" style="background:${t.colour}"></span><b>${esc(t.name)}</b>
+  $("my-team").innerHTML = `<span class="colour-dot" style="background:${t.colour}"></span><b style="color:${t.colour}">${esc(t.name)}</b>
     · ${money(t.money)} · ${t.points} pts · Tuning ${t.tuning}${perfLine}${reliabilityLine}<br>${drivers}${dashMsgs}${illNotice}<br><span class="note">Test &amp; Reserve and academy juniors are in the Drivers tab.</span>${relLine}`;
   // v0.5: driver development factor (main 2 + T&R) — the same
   // helpers do_develop uses, so the number shown is the number
@@ -2699,7 +2745,7 @@ function renderMyTeam(){
     const lossRows = (f.losses || []).map(l =>
       `<tr><td>${esc(l.label)}</td><td style="text-align:right">−${money(l.amount)}</td></tr>`).join("");
     const tableRows =
-      `<tr><td>Post-season injection (EPSCI)</td><td style="text-align:right">+${money(f.epsci)}</td></tr>` +
+      `<tr><td>Post-season injection (EPSCI, yearly)</td><td style="text-align:right">+${money(f.epsci)}</td></tr>` +
       gainRows + lossRows +
       ((f.net_per_race !== undefined && f.net_per_race !== null)
         ? `<tr><td><b>Net per race</b></td><td style="text-align:right"><b>${netSign}${money(Math.abs(f.net_per_race))}</b></td></tr>` : "");
@@ -3016,6 +3062,13 @@ function renderCheats(){
     master.checked = !!d.custom_retirements;
     master.onchange = () => send({type:"cheat_retirements", on: master.checked});
   }
+  // v0.9.1 (4): the NEW "Custom Team Retirements" toggle — same
+  // shape as the driver master above.
+  const teamMaster = $("cheat-custom-team-retirements");
+  if(teamMaster){
+    teamMaster.checked = !!d.custom_team_retirements;
+    teamMaster.onchange = () => send({type:"cheat_team_retirements", on: teamMaster.checked});
+  }
   const best = Math.max(0.001, ...(d.teams || []).map(t => t.perf));
   $("cheats-perf").innerHTML = (d.teams || []).map(t =>
     `<div class="bar-row"><button class="tap-name" style="width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-cheat-team="${t.id}">${teamNameHtml({name: t.name, colour: t.colour})}</button>
@@ -3037,14 +3090,14 @@ function renderCheats(){
     const rows = extra[key] || [];
     if(!rows.length) return `<p class="note">${label}: none.</p>`;
     return `<p><b>${label}</b></p><div class="table-scroll"><table><tr><th>Driver</th><th>Team</th><th>Pts</th></tr>` +
-      rows.map(dr => `<tr><td><button class="tap-name" data-cheat-driver="${dr.id}">${driverNameHtml(dr.name, dr.colour, 0, false, null, dr.gender)}</button>${dr.retire_at_season_end ? ` <span style="color:#f0883e;font-weight:700" title="Retires at season end">RET</span>` : ""}</td><td>${esc(dr.team || "—")}</td><td>${fmtPts(dr.points)}</td></tr>`).join("") + `</table></div>`;
+      rows.map(dr => `<tr><td><button class="tap-name" data-cheat-driver="${dr.id}">${driverNameHtml(dr.name, dr.colour, 0, false, null, dr.gender)}</button>${dr.retire_at_season_end ? ` <span style="color:#f0883e;font-weight:700" title="Retires at season end">RET</span>` : ""}</td><td>${colouredTeamName(dr.team || "") || "—"}</td><td>${fmtPts(dr.points)}</td></tr>`).join("") + `</table></div>`;
   }).join("");
   document.querySelectorAll("#screen-cheats [data-cheat-team]").forEach(b => b.onclick = () => { pendingCheatTeam = b.dataset.cheatTeam; syncOverlays(); });
   document.querySelectorAll("#screen-cheats [data-cheat-driver]").forEach(b => b.onclick = () => { pendingCheatDriver = b.dataset.cheatDriver; syncOverlays(); });
   // v0.9.0 (14): force a bot team to JOIN / LEAVE the grid — at the
   // earliest time (immediately if in a winter break, else queued for
   // the next one). The menu picks the team: stored teams to join,
-  // grid teams to leave. The grid holds 10–12 teams; a forced change
+  // grid teams to leave. The grid holds 8–12 teams; a forced change
   // past a bound is dropped (the server says so in the Media). The
   // queued items are listed so the player sees what is pending.
   const grid = d.grid || {};
@@ -3055,7 +3108,7 @@ function renderCheats(){
   const queued = (grid.queued || []).map(q =>
     `${q.kind === "join" ? "Join" : "Leave"}: ${esc(q.ref)}`).join(" · ");
   $("cheats-grid").innerHTML =
-    `<p class="note">Grid: ${grid.team_count || (d.teams || []).length} teams (10–12). ` +
+    `<p class="note">Grid: ${grid.team_count || (d.teams || []).length} teams (8–12). ` +
     `A forced join/leave applies at the next winter break — or now, if you are in one.</p>` +
     (queued ? `<p>Queued: <b>${queued}</b></p>` : "") +
     `<p><select id="cheat-join-team">${storedOpts}</select> <button data-cheat-force-join>Force join</button></p>` +
@@ -3118,7 +3171,7 @@ function renderRelationsTab(box){
     const n = t2.break_notice;
     if(!n) return "";
     const breaker = teamById(n.breaker_id);
-    return ` <b>⚠️ Break notice: this deal ends in ${n.rounds_left} round${n.rounds_left === 1 ? "" : "s"}${breaker ? ` (started by ${esc(breaker.name)})` : ""} — it stays fully active until then.</b>`;
+    return ` <b>⚠️ Break notice: this deal ends in ${n.rounds_left} round${n.rounds_left === 1 ? "" : "s"}${breaker ? ` (started by ${teamNameHtml(breaker)})` : ""} — it stays fully active until then.</b>`;
   };
   const relButtons = (other, stage, years) => {
     if(other.break_notice) return "";
@@ -3203,12 +3256,16 @@ function renderRelationsTab(box){
       const teamOptions = others.map(x => {
         const s = suppliesAny(x.id);
         const supplied = (x.sup_stage || 0) > 0;
-        const note = s ? " — already supplies teams" : supplied ? " — already has a supplier" : "";
+        // v0.9.1 (8): MY OWN customer is labelled as such — it can
+        // be proposed a junior upgrade (once its contract has run
+        // out), unlike any other supplied team.
+        const myCustomer = x.supplier_id === myTeamId;
+        const note = s ? " — already supplies teams" : supplied ? (myCustomer ? " — your customer" : " — already has a supplier") : "";
         const title = s ? `${esc(x.name)} already supplies other teams — it can't become a customer or junior team`
-          : supplied ? `${esc(x.name)} already has a supplier — it can't be proposed to, it can only break its contract` : "";
-        return `<option value="${x.id}" data-supplies="${s ? 1 : 0}" data-supplied="${supplied ? 1 : 0}"${title ? ` title="${title}"` : ""}>${esc(x.name)}${note}</option>`;
+          : supplied ? (myCustomer ? `${esc(x.name)} is your customer — propose a junior upgrade once its contract has run out` : `${esc(x.name)} already has a supplier — it can't be proposed to, it can only break its contract`) : "";
+        return `<option value="${x.id}" data-supplies="${s ? 1 : 0}" data-supplied="${supplied ? 1 : 0}" data-supplier-id="${x.supplier_id || ""}"${title ? ` title="${title}"` : ""}>${esc(x.name)}${note}</option>`;
       }).join("");
-      html += `<p class="note">Propose a deal — the other team must accept. Nothing → Customer → Junior, one step at a time; a team has one supplier, and a supplier has at most one junior team. A team that already supplies other teams can't become a customer or junior — and if your team supplies others, it can't be supplied itself. Pick 1–4 contract years.</p><select class="rel-propose-team">${teamOptions}</select> <select class="rel-propose-kind"><option value="customer">Customer</option><option value="junior">Junior</option></select> <select class="rel-propose-role"><option value="me">I supply them</option><option value="them"${mySupplies ? ` disabled title="Your team already supplies other teams — it can't be supplied itself"` : ""}>They supply me${mySupplies ? " — your team already supplies others" : ""}</option></select> <select class="rel-propose-years"><option>1</option><option selected>2</option><option>3</option><option>4</option></select> yrs <button data-rel-propose>Propose</button>`;
+      html += `<p class="note">Propose a deal — the other team must accept. Nothing → Customer → Junior, one step at a time; a team has one supplier, and a supplier has at most one junior team. A customer can only become a junior team once its contract has run out. A team that already supplies other teams can't become a customer or junior — and if your team supplies others, it can't be supplied itself. Pick 1–4 contract years.</p><select class="rel-propose-team">${teamOptions}</select> <select class="rel-propose-kind"><option value="customer">Customer</option><option value="junior">Junior</option></select> <select class="rel-propose-role"><option value="me">I supply them</option><option value="them"${mySupplies ? ` disabled title="Your team already supplies other teams — it can't be supplied itself"` : ""}>They supply me${mySupplies ? " — your team already supplies others" : ""}</option></select> <select class="rel-propose-years"><option>1</option><option selected>2</option><option>3</option><option>4</option></select> yrs <button data-rel-propose>Propose</button>`;
     }
   } else {
     html += `<p class="note">New relations are proposed in the winter break.</p>`;
@@ -3217,13 +3274,13 @@ function renderRelationsTab(box){
   if(incoming.length){
     html += `<h3>Proposals waiting for you</h3>` + incoming.map(p => {
       const proposer = teamById(p.proposer_team_id);
-      return `<div class="bar-row"><b>${proposer ? esc(proposer.name) : "?"}</b> proposes: ${esc(proposalText(p))} <button data-rel-respond="accept" data-proposal-id="${p.id}">Accept</button> <button class="secondary" data-rel-respond="decline" data-proposal-id="${p.id}">Decline</button></div>`;
+      return `<div class="bar-row"><b>${proposer ? teamNameHtml(proposer) : "?"}</b> proposes: ${esc(proposalText(p))} <button data-rel-respond="accept" data-proposal-id="${p.id}">Accept</button> <button class="secondary" data-rel-respond="decline" data-proposal-id="${p.id}">Decline</button></div>`;
     }).join("");
   }
   if(outgoing.length){
     html += `<h3>Your proposals — waiting</h3>` + outgoing.map(p => {
       const target = teamById(p.target_team_id);
-      return `<div class="bar-row">Waiting for <b>${target ? esc(target.name) : "?"}</b>: ${esc(proposalText(p))}</div>`;
+      return `<div class="bar-row">Waiting for <b>${target ? teamNameHtml(target) : "?"}</b>: ${esc(proposalText(p))}</div>`;
     }).join("");
   }
   // v0.6.6: WANTED marks — for EVERY team you supply (customers
@@ -3231,7 +3288,7 @@ function renderRelationsTab(box){
   // block, with its own mark form (the target team rides along as a
   // data attribute so the buttons send the right team).
   supplied.forEach(sup => {
-    html += `<h3>WANTED drivers — ${esc(sup.name)} (${stageName(sup.sup_stage)})</h3>`;
+    html += `<h3>WANTED drivers — ${teamNameHtml(sup)} (${stageName(sup.sup_stage)})</h3>`;
     const marks = sup.wanted || [];
     html += `<p class="note">Mark a free-agent or F2 driver and ${esc(sup.name)} gets the reward if they sign them (main or T&amp;R). The reward is a cash bounty — it never changes the driver's reputation or rating. Max 3 at a time.</p>`;
     html += marks.length ? marks.map(w => {
@@ -3248,7 +3305,7 @@ function renderRelationsTab(box){
   // fee — swap one of your drivers for them, or move them straight
   // into an empty main seat.
   if(junior){
-    html += `<h3>Your junior team — ${esc(junior.name)}</h3>`;
+    html += `<h3>Your junior team — ${teamNameHtml(junior)}</h3>`;
     html += `<p class="note">Junior share: ${esc(junior.name)} pays you 15% of its race prize after each race — you received <b>+${money(t.junior_share_received_last_race || 0)}</b> last race · ${money(t.junior_share_received_season || 0)} this season.</p>`;
     const jDrivers = c.drivers.filter(d =>
       (d.team_id === junior.id && (d.status === "f1" || d.status === "tr")) ||
@@ -3286,7 +3343,7 @@ function renderRelationsTab(box){
                           ...forceOut.map(d => ({d, tag: "junior team"}))];
     const jSeat1 = driverById(junior.driver1_id);
     const jSeat2 = driverById(junior.driver2_id);
-    html += `<h3>Force ${esc(junior.name)}'s lineup — $0.5M bribe</h3>`;
+    html += `<h3>Force ${teamNameHtml(junior)}'s lineup — $0.5M bribe</h3>`;
     html += `<p class="note">Force a driver into or out of ${esc(junior.name)}. The $0.5M bribe is paid TO ${esc(junior.name)}; they still pay the driver's salary. If you force a driver into an occupied seat, the driver in it is released to free agents (no break fee).</p>`;
     html += `<select class="rel-force-driver">${forceDrivers.map(x => `<option value="${x.d.id}">${esc(x.d.name)} (${x.tag}, ${money(x.d.salary)}/yr)</option>`).join("")}</select> <select class="rel-force-target"><option value="jseat1">Junior Seat 1${jSeat1 ? ` (${esc(jSeat1.name)})` : " (empty)"}</option><option value="jseat2">Junior Seat 2${jSeat2 ? ` (${esc(jSeat2.name)})` : " (empty)"}</option><option value="jtr">Junior T&amp;R</option><option value="release">Release to free agents</option></select> <button data-rel-force>Force lineup ($0.5M)</button>`;
   }
@@ -3320,17 +3377,25 @@ function renderRelationsTab(box){
   // with "I supply them" the target would become a customer, so a
   // target that already supplies others is disabled; with "They
   // supply me" the target is the supplier, so it is enabled.
+  // v0.9.1 (8): the KIND matters too — MY OWN customer is a valid
+  // target for a JUNIOR upgrade proposal (role "me", kind
+  // "junior"), so it is enabled for that combination only.
   const roleSel0 = box.querySelector(".rel-propose-role");
   const teamSel0 = box.querySelector(".rel-propose-team");
+  const kindSel0 = box.querySelector(".rel-propose-kind");
   if(roleSel0 && teamSel0){
     const syncProposeTargets = () => {
       const asCustomer = roleSel0.value === "me";
+      const kind = kindSel0 ? kindSel0.value : "customer";
       let selectedOk = false;
       teamSel0.querySelectorAll("option").forEach(o => {
         // v0.7.3: a supplied target is disabled in BOTH roles (it
         // can only break its contract); a target that supplies
         // others is disabled only when it would become a customer.
-        o.disabled = o.dataset.supplied === "1"
+        // v0.9.1 (8): except MY OWN customer, for a junior upgrade.
+        const myCustomerUpgrade = o.dataset.supplierId === myTeamId
+          && asCustomer && kind === "junior";
+        o.disabled = (o.dataset.supplied === "1" && !myCustomerUpgrade)
           || (o.dataset.supplies === "1" && asCustomer);
         if(!o.disabled && o.selected) selectedOk = true;
       });
@@ -3340,6 +3405,7 @@ function renderRelationsTab(box){
       }
     };
     roleSel0.onchange = syncProposeTargets;
+    if(kindSel0) kindSel0.onchange = syncProposeTargets;
     syncProposeTargets();
   }
   const proposeBtn = box.querySelector("[data-rel-propose]");
@@ -3353,8 +3419,19 @@ function renderRelationsTab(box){
     // v0.7.2: client-side mirror of the server rule (no supply
     // chains — a team is either a parent or a child). v0.7.3: a
     // supplied team cannot be proposed to in either role.
-    if(target && (target.sup_stage || 0) > 0){
+    // v0.9.1 (8): EXCEPT my own customer, for a junior upgrade —
+    // that is the one supplied target a proposal may name.
+    const isMyCustomerUpgrade = kindSel.value === "junior"
+      && roleSel.value === "me" && target
+      && (target.sup_stage || 0) === 1 && target.supplier_id === myTeamId;
+    if(target && (target.sup_stage || 0) > 0 && !isMyCustomerUpgrade){
       showErr("game-err", `${target.name} already has a supplier — it can't be proposed to, it can only break its contract.`);
+      return;
+    }
+    // v0.9.1 (8): a junior upgrade needs the customer contract to
+    // have run out first (the server enforces this too).
+    if(isMyCustomerUpgrade && (target.relation_years || 0) > 0){
+      showErr("game-err", `${target.name}'s customer contract still has ${target.relation_years} year${target.relation_years === 1 ? "" : "s"} left — a customer can only become a junior team once its contract has run out.`);
       return;
     }
     if(roleSel.value === "me" && c.teams.some(y => y.supplier_id === teamSel.value)){
@@ -3727,7 +3804,7 @@ function renderTabs(){
     const t = y === c.year ? sorted(c.teams)
       : (snap ? sorted(snap.teams || []) : []);
     if(!t.length) return {gap: 0, colour: null};
-    const lt = teamById(t[0].id) || c.teams.find(tm => tm.name === t[0].name) || null;
+    const lt = anyTeamByIdOrName(t[0].id, t[0].name);
     return {gap: t.length > 1 ? (t[0].points || 0) - (t[1].points || 0) : 0,
             colour: lt ? lt.colour : null};
   };
@@ -3744,12 +3821,14 @@ function renderTabs(){
       if(idx === undefined) return `<td><div class="hist-cell empty">—</div></td>`;
       const r = c.race_history[idx];
       const tops = (r.top3 || []).map(x => {
-        const tm = x.team_id ? teamById(x.team_id) : c.teams.find(t => t.name === x.team);
+        // v0.9.1 (2): a departed team's drivers keep its colours —
+        // the stored pool is consulted, not just the live grid.
+        const tm = anyTeamByIdOrName(x.team_id, x.team);
         const col = tm ? tm.colour : "#8b949e";
         return `<div style="color:${col}; font-weight:700">${esc(driverInitials(x.driver))}</div>`;
       }).join("");
       const win = (r.top3 || [])[0];
-      const winTm = win ? (win.team_id ? teamById(win.team_id) : c.teams.find(t => t.name === win.team)) : null;
+      const winTm = win ? anyTeamByIdOrName(win.team_id, win.team) : null;
       const winTint = winTm ? dominanceSideGradientFull(winTm.colour, "left") : null;
       return `<td><div class="hist-cell" data-gp="${idx}"${winTint ? ` style="background:${winTint}"` : ""} title="${esc(r.circuit || "")} — click for the full GP">${tops}</div></td>`;
     }).join("");
