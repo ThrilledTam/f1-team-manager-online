@@ -159,7 +159,7 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
     cheat_adjust {team_id, perf_delta?, money_delta?}  # v0.7.4: change a
                                           # team's perf / money
     cheat_driver {driver_id, rating}      # v0.7.4: set a driver's rating
-    cheat_retirements {on}             # v0.7.5: master 'Custom retirements'
+    cheat_retirements {on}             # v0.7.5: master 'Custom Driver Retirements'
                                           # toggle (top of the cheats menu)
     cheat_retire_toggle {driver_id, on}   # v0.7.5: per-driver 'Retire at
                                           # season end' toggle (driver pop-up)
@@ -799,7 +799,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.0"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.1"}
 
 
 @app.get("/api/saves")
@@ -1643,6 +1643,20 @@ async def ws_endpoint(ws: WebSocket):
                         # v0.7.5: the master toggle — turning it off
                         # clears every driver toggle (game does that).
                         ok, why = game.set_custom_retirements(career, msg.get("on"))
+                        if not ok:
+                            await send_error(ws, why)
+                        else:
+                            await ws.send_json({"type": "action", "action": mtype,
+                                                "ok": True, "message": why})
+                            await broadcast(room)
+                            await ws.send_json({"type": "cheat_state",
+                                                "cheat": game.cheat_state(career)})
+                    elif mtype == "cheat_team_retirements":
+                        # v0.9.1 (4): the NEW "Custom Team
+                        # Retirements" toggle — same shape as the
+                        # driver master toggle above.
+                        ok, why = game.set_custom_team_retirements(
+                            career, msg.get("on"))
                         if not ok:
                             await send_error(ws, why)
                         else:
