@@ -354,10 +354,15 @@ def new_career_dict(name, host_nickname, chart_on=True):
         "season_snapshots": [],
         "transfers": [],           # ["Driver from X to Y"] this season
         "retired_this_season": [],
-        # v0.7.5: the cheats-menu master toggle 'Custom retirements'
+        # v0.7.5: the cheats-menu master toggle 'Custom Driver
+        # Retirements' (renamed v0.9.1; field still custom_retirements)
         # (default OFF — only toggled drivers retire at season end
         # while it is on).
         "custom_retirements": False,
+        # v0.9.1 (4): the cheats-menu "Custom Team Retirements"
+        # toggle (default OFF — the automatic bot team-leaving roll
+        # runs; ON disables it, only cheats force-leave applies).
+        "custom_team_retirements": False,
         # v0.9.0 (4/5/11/14): teams OUTSIDE the grid — the stored
         # pool (Renault, Sauber, Lotus, Alfa Romeo + 10 car
         # companies, seeded in build_new_career) plus any grid team

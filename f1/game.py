@@ -45,10 +45,11 @@ from .rules import (
 CUSTOM_TEAM_MONEY = 6.0
 CUSTOM_TEAM_REL = 0.90  # v0 fix: Main.py passed rel=6 (a bug) for custom teams
 
-# v0.9.0 (15): grid bounds — at least 10 teams, at most 12. A team
-# cannot leave past 10 and cannot join past 12 (a player at 12 teams
-# joins by TAKING OVER an existing team instead — see choose_team).
-GRID_MIN_TEAMS = 10
+# v0.9.1 (9): grid bounds — at least 8 teams, at most 12 (was
+# 10-12). A team cannot leave past 8 and cannot join past 12 (a
+# player at 12 teams joins by TAKING OVER an existing team instead
+# — see choose_team).
+GRID_MIN_TEAMS = 8
 GRID_MAX_TEAMS = 12
 
 # v0.9.0 (4/11): reputation dip when a team leaves the sport (hidden
@@ -296,8 +297,8 @@ def build_new_career(name, host_nickname, chart_on=True):
     career["prev_team_order"] = [by_team_name[n]["id"]
                                  for n in PREV_SEASON_TEAM_ORDER
                                  if n in by_team_name]
-    # v0.9.0 (4): the stored-teams pool — the 14 teams outside the
-    # grid (4 former F1 teams + 10 car companies, data.
+    # v0.9.0 (4): the stored-teams pool — the 19 teams outside the
+    # grid (4 former F1 teams + 15 car companies, data.
     # STORED_TEAMS_2026). Perf / money here are placeholders: a
     # stored team joins with the standard setup (perf from the
     # current grid, $6M — see team_joins_grid), so the values below
@@ -626,23 +627,24 @@ def grid_can_join(career):
 
 
 def grid_can_leave(career):
-    """True when the grid can lose a team (at least 10)."""
+    """True when the grid can lose a team (at least 8)."""
     return len(career["teams"]) > GRID_MIN_TEAMS
 
 
 def bot_join_perf(career, rng=None):
-    """v0.9.0 (12): a BOT team's joining perf — a random draw between
-    the 4th-best perf on the grid (the best of the rest) and the
-    3rd-best perf (the back of the frontrunners), so a new bot team
-    has a chance to start immediately as the best of the rest, but
-    never ahead of the frontrunners. Builder's call, correctable.
-    With fewer than 4 teams on the grid (never in practice — the grid
-    is 10-12), falls back to the standard setup perf."""
+    """v0.9.1 (1): a BOT team's joining perf — a random draw between
+    the WORST perf on the grid and the grid MEAN, so a new bot team
+    can never start above the average car. This supersedes the
+    v0.9.0 range (4th-best to 3rd-best, both above the mean — a
+    joining bot could start as best of the rest). With fewer than
+    2 teams on the grid (never in practice — the grid is 8-12),
+    falls back to the standard setup perf."""
     rng = rng or random
-    perfs = sorted([t["perf"] for t in career["teams"]], reverse=True)
-    if len(perfs) < 4:
+    perfs = sorted([t["perf"] for t in career["teams"]])
+    if len(perfs) < 2:
         return standard_setup_perf(career)
-    lo, hi = perfs[3], perfs[2]
+    lo = perfs[0]
+    hi = sum(perfs) / len(perfs)
     if hi <= lo:
         return round(lo, 2)
     return round(min(400.0, max(0.0, rng.uniform(lo, hi))), 2)
@@ -655,10 +657,10 @@ def team_joins_grid(career, stored, is_ai, owner_player_id, rng=None):
     and team_rep are KEPT (a returning team keeps its stats). Perf /
     money are reset to the DEFAULT setup: a player starts at the
     standard setup (perf (best + 5 x worst) / 6, $6M, rel 0.90); a
-    bot gets a random perf (best of the rest, behind the frontrunners
-    — see bot_join_perf) and $6M + U(-$1M, +$8M). Relations, reg
-    state, research pools, tuning and driver slots are all cleared
-    (a team joins fresh). Returns (ok, message, team)."""
+    bot gets a random perf (worst to grid mean — see bot_join_perf)
+    and $6M + U(-$1M, +$8M). Relations, reg state, research pools,
+    tuning and driver slots are all cleared (a team joins fresh).
+    Returns (ok, message, team)."""
     if not any(s is stored for s in (career.get("stored_teams") or [])):
         return False, "That team is not in the stored pool.", None
     if not grid_can_join(career):
@@ -987,10 +989,17 @@ def bot_team_leave_roll(career, rng=None):
     team rolls to leave the sport — the per-break probability (see
     team_leave_probability) spread EVENLY across the three WB rounds
     (per-round probability = total / 3, rolled each round), so a team
-    can leave in ANY of the three rounds. The grid minimum (10) gates
+    can leave in ANY of the three rounds. The grid minimum (8) gates
     it, and the roll runs once per round (see leave_roll_done).
-    Returns the list of teams that left."""
+    v0.9.1 (4): the cheats-menu "Custom Team Retirements" toggle —
+    when ON, the automatic roll is disabled entirely and only cheats
+    force-leave (or a player choosing to leave) can take a team off
+    the grid. Returns the list of teams that left."""
     rng = rng or random
+    # v0.9.1 (4): custom team retirements ON — the game takes no
+    # team off the grid by itself any more.
+    if career.get("custom_team_retirements"):
+        return []
     # v0.9.0 (4/13): the roll only runs when the career has at least
     # one human-owned team — a bot-only career is a simulation (no
     # player to inform), and a random leave there would make
@@ -1022,7 +1031,7 @@ def process_cheat_grid_queue(career, rng=None):
     """v0.9.0 (14): apply the queued cheats-forced grid changes at the
     winter-break open (wb_round 1) — a forced bot join (from the
     stored pool) or a forced leave (from the grid). A change the grid
-    bounds block (join at 12, leave at 10) is dropped with a media
+    bounds block (join at 12, leave at 8) is dropped with a media
     entry, not carried to the next break. Returns the messages."""
     rng = rng or random
     queue = list(career.get("cheat_grid_queue") or [])
@@ -2979,6 +2988,12 @@ def _proposal_still_valid(career, proposal):
                 and customer.get("supplier_id") == supplier["id"]):
             return False, (f"{customer['name']} is no longer a customer "
                            f"of {supplier['name']}.")
+        # v0.9.1 (8): the contract must still be expired at accept
+        # time — a deal renewed since the proposal was sent can no
+        # longer be upgraded.
+        if (customer.get("relation_years") or 0) > 0:
+            return False, (f"The {customer['name']} deal is no longer "
+                           f"expired — it cannot become a junior team now.")
         # v0.7.2: same mirror rule — a junior-to-be that has since
         # taken on supplied teams of its own cannot be a junior.
         if supplied_teams(career, customer):
@@ -3081,6 +3096,18 @@ def propose_relation(career, proposer_team_id, target_team_id, kind,
                 return False, (f"{customer['name']} must be a customer of "
                                f"{supplier['name']} first — relations go "
                                f"one step at a time.")
+            # v0.9.1 (8): the upgrade is only offered once the
+            # customer contract has RUN OUT (relation_years 0) — a
+            # mid-contract customer cannot be upgraded. This gates
+            # bot upgrades too: bot_winter_relations used to upgrade
+            # mid-contract customers, and now waits for expiry like
+            # a player must.
+            if (customer.get("relation_years") or 0) > 0:
+                return False, (f"The {customer['name']}–{supplier['name']} "
+                               f"customer deal still has "
+                               f"{customer['relation_years']} year(s) left — "
+                               f"a customer can only become a junior team "
+                               f"once its contract has run out.")
             if junior_team_of(career, supplier) is not None:
                 return False, (f"{supplier['name']} already has a junior "
                                f"team (one junior max).")
@@ -6380,7 +6407,15 @@ def season_snapshot(season, career=None):
     the relationships AS THEY WERE that year, never the live ones.
     Snapshots built without a career (the migration rebuild of
     older saves) carry no relationship data; only the 2026 snapshot
-    is backfilled, from the 2026 grid (see f1/saves.py)."""
+    is backfilled, from the 2026 grid (see f1/saves.py).
+    v0.9.1 (10): each driver entry also carries their cumulative
+    championships (cha) AT SNAPSHOT TIME. The live driver dicts
+    are the source — at the rollover the snapshot is built after
+    end_of_season has already incremented the new champion, so
+    the champion's snapshot cha includes this title. A snapshot
+    built without a career falls back to the season row's own cha
+    (0 for old data — get_season_detail derives it from
+    champion_history instead)."""
     teams = [{
         "id": t["id"], "name": t["name"], "points": t["points"],
         "wins": t.get("wins", 0), "best_pos": t.get("best_pos"),
@@ -6402,6 +6437,16 @@ def season_snapshot(season, career=None):
                 "id": t["id"], "name": t["name"],
                 "kind": "junior" if rel[t["id"]]["sup_stage"] == 2 else "customer",
             } for t in teams if rel[t["id"]]["supplier_id"] == entry["id"]]
+    live_drivers = {}
+    if career is not None:
+        live_drivers = {d["id"]: d for d in career.get("drivers") or []}
+
+    def _snapshot_cha(d):
+        live = live_drivers.get(d.get("id")) if d.get("id") else None
+        if live is not None:
+            return live.get("cha") or 0
+        return d.get("cha") or 0
+
     return {
         "year": season.get("year"),
         "drivers": [{
@@ -6409,6 +6454,7 @@ def season_snapshot(season, career=None):
             "team_id": d.get("team_id"), "points": d["points"],
             "wins": d.get("wins", 0), "podiums": d.get("podiums", 0),
             "best_pos": d.get("best_pos"),
+            "cha": _snapshot_cha(d),
         } for d in (season.get("drivers") or [])],
         "teams": teams,
     }
@@ -6447,6 +6493,28 @@ def winter_break_recap(career):
     }
 
 
+def _cumulative_trophies(career, driver_name, year):
+    """v0.9.1 (10): a driver's cumulative championships as of a
+    year, derived from champion_history — the trophies of their
+    most recent championship row at or before that year (0 if they
+    were never champion before that year). The rows only go back
+    to 2010, so a pre-2010 title with no row (Hamilton 2008) reads
+    0 here; game years use the snapshot's cha instead, which is
+    seeded from the real record."""
+    best = 0
+    best_year = None
+    for r in career.get("champion_history") or []:
+        if r.get("driver") != driver_name:
+            continue
+        y = r.get("year")
+        if y is None or y > year:
+            continue
+        if best_year is None or y > best_year:
+            best_year = y
+            best = r.get("trophies") or 0
+    return best
+
+
 def get_season_detail(career, year):
     """v0.7.0: the full standings for one season, for the clickable
     champion years. In-game years (2026+) come from
@@ -6454,7 +6522,9 @@ def get_season_detail(career, year):
     just finished, in case the snapshot was never written); real
     years 2010-2025 come from the baked-in REAL_STANDINGS. Returns
     {year, source, has_relations, drivers, constructors} — drivers
-    carry pos, name, team, team_id (in-game only), points, wins;
+    carry pos, name, team, team_id (in-game only), points, wins and
+    cha (cumulative championships AS OF that year, so the year view
+    shows the same trophy count format as the live results);
     constructors carry pos, name, points, wins, plus the SNAPSHOT's
     relationship data (supplier_id, supplier_name, sup_stage,
     supplies) when the snapshot has it — or None when the year has
@@ -6483,6 +6553,12 @@ def get_season_detail(career, year):
                 "pos": i + 1, "name": d["name"],
                 "team": d.get("team", ""), "team_id": d.get("team_id"),
                 "points": d["points"], "wins": d.get("wins", 0),
+                # v0.9.1 (10): cumulative championships AS OF this
+                # season — the snapshot's cha when it has one, else
+                # derived from champion_history (covers snapshots
+                # built before v0.9.1, which carry no cha).
+                "cha": (d.get("cha") or 0)
+                       or _cumulative_trophies(career, d["name"], year),
             } for i, d in enumerate(snap.get("drivers") or [])],
             "constructors": [{
                 "pos": i + 1, "name": t["name"],
@@ -6502,6 +6578,9 @@ def get_season_detail(career, year):
             "pos": d.get("pos"), "name": d["name"],
             "team": d.get("team", ""), "team_id": None,
             "points": d["points"], "wins": d.get("wins", 0),
+            # v0.9.1 (10): the baked standings carry no cha — derive
+            # it from champion_history (Hamilton 2014 -> 2, 2020 -> 7).
+            "cha": _cumulative_trophies(career, d["name"], year),
         } for d in (real.get("drivers") or [])],
         "constructors": [{
             "pos": c.get("pos"), "name": c["name"],
@@ -7433,6 +7512,8 @@ def cheat_state(career):
         })
     return {
         "custom_retirements": bool(career.get("custom_retirements", False)),
+        # v0.9.1 (4): the NEW "Custom Team Retirements" toggle.
+        "custom_team_retirements": bool(career.get("custom_team_retirements", False)),
         "teams": [{"id": t["id"], "name": t["name"], "colour": t["colour"],
                    "perf": t["perf"], "money": t["money"]} for t in teams],
         "drivers": drv_rows,
@@ -7447,7 +7528,7 @@ def cheat_state(career):
         "extra": _cheat_extra_rows(career, {d["id"] for d in drivers}),
         # v0.9.0 (14): the grid — the stored teams available to
         # force-join (as a bot team) and the grid teams available to
-        # force-leave, plus the bounds (at least 10, at most 12).
+        # force-leave, plus the bounds (at least 8, at most 12).
         # A forced change applies at the earliest winter break (the
         # current one, or the next).
         "grid": {
@@ -7587,18 +7668,34 @@ def _coerce_bool(value):
 
 
 def set_custom_retirements(career, on):
-    """v0.7.5: the cheats-menu master toggle 'Custom retirements'.
-    Turning it OFF clears every per-driver retirement toggle
-    immediately. No log entry."""
+    """v0.7.5: the cheats-menu master toggle 'Custom Driver
+    Retirements' (renamed v0.9.1 — the field is still
+    custom_retirements). Turning it OFF clears every per-driver
+    retirement toggle immediately. No log entry."""
     on = _coerce_bool(on)
     career["custom_retirements"] = on
     if not on:
         for d in career["drivers"]:
             d["retire_at_season_end"] = False
-    return True, ("Custom retirements ON — only toggled drivers will "
-                  "retire at season end ✓" if on else
-                  "Custom retirements OFF — normal retirements resume, "
-                  "all driver toggles cleared ✓")
+    return True, ("Custom Driver Retirements ON — only toggled drivers "
+                  "will retire at season end ✓" if on else
+                  "Custom Driver Retirements OFF — normal retirements "
+                  "resume, all driver toggles cleared ✓")
+
+
+def set_custom_team_retirements(career, on):
+    """v0.9.1 (4): the cheats-menu "Custom Team Retirements" toggle.
+    ON disables the automatic bot team-leaving roll entirely — only
+    cheats force-leave can take a bot team off the grid. OFF resumes
+    the automatic probability. Player-initiated leaving is NOT gated
+    by this toggle: a player can always choose to leave in the winter
+    break. No log entry."""
+    on = _coerce_bool(on)
+    career["custom_team_retirements"] = on
+    return True, ("Custom team retirements ON — automatic team leaving "
+                  "is off, only cheats force-leave applies ✓" if on else
+                  "Custom team retirements OFF — automatic team leaving "
+                  "resumes ✓")
 
 
 def set_retire_toggle(career, driver_id, on):
@@ -7611,8 +7708,8 @@ def set_retire_toggle(career, driver_id, on):
     if not d:
         return False, "No such driver."
     if not career.get("custom_retirements"):
-        return False, ("Custom retirements are OFF — turn the master "
-                       "toggle on at the top of the cheats menu first.")
+        return False, ("Custom Driver Retirements are OFF — turn the "
+                       "master toggle on at the top of the cheats menu first.")
     if not _cheat_editable(career, driver_id):
         return False, (f"{d['name']} cannot be toggled from the cheats "
                        f"menu — only listed drivers can be toggled.")

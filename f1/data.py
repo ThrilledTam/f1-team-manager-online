@@ -47,14 +47,26 @@ STORED_TEAMS_2026 = [
     {"name": "Alfa Romeo", "colour": "#9B0000", "c_wins": 0, "kind": "historic"},
     {"name": "Lamborghini", "colour": "#FFB800", "c_wins": 0, "kind": "company"},
     {"name": "Porsche", "colour": "#C00000", "c_wins": 0, "kind": "company"},
-    {"name": "BMW", "colour": "#0066B1", "c_wins": 0, "kind": "company"},
+    {"name": "BMW", "colour": "#0090D9", "c_wins": 0, "kind": "company"},
     {"name": "Toyota", "colour": "#EB0A1E", "c_wins": 0, "kind": "company"},
     {"name": "Ford", "colour": "#00095B", "c_wins": 0, "kind": "company"},
     {"name": "Bugatti", "colour": "#0055A4", "c_wins": 0, "kind": "company"},
     {"name": "Jaguar", "colour": "#00503F", "c_wins": 0, "kind": "company"},
-    {"name": "Maserati", "colour": "#0E4C92", "c_wins": 0, "kind": "company"},
-    {"name": "Bentley", "colour": "#1F3A5F", "c_wins": 0, "kind": "company"},
+    {"name": "Maserati", "colour": "#7FA8C9", "c_wins": 0, "kind": "company"},
+    {"name": "Bentley", "colour": "#00A651", "c_wins": 0, "kind": "company"},
     {"name": "Peugeot", "colour": "#7A1FA2", "c_wins": 0, "kind": "company"},
+    # v0.9.1 (5): five more car companies (14 -> 19 stored teams).
+    # Colours picked to be distinct from every grid + stored +
+    # custom colour (checked by distance over the full palette —
+    # the closest any of these sits to another colour is 49, and
+    # the old dark-blue cluster they replace was 20-25 apart):
+    # Morgan racing green, Rivian Compass Yellow, Hispano-Suiza
+    # deep claret, Rolls-Royce deep purple, DS Automobiles gold.
+    {"name": "Morgan", "colour": "#2E7D32", "c_wins": 0, "kind": "company"},
+    {"name": "Rivian", "colour": "#E3D54A", "c_wins": 0, "kind": "company"},
+    {"name": "Hispano-Suiza", "colour": "#6E1423", "c_wins": 0, "kind": "company"},
+    {"name": "Rolls-Royce", "colour": "#4A235A", "c_wins": 0, "kind": "company"},
+    {"name": "DS Automobiles", "colour": "#B7950B", "c_wins": 0, "kind": "company"},
 ]
 
 # CSV values — a few differ from the GRID_2026 copies above (Westcott

@@ -14,20 +14,24 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-SAVE_VERSION = 21  # v0.9.0: stored teams (the 14-team pool outside the
-# grid) + joining/leaving state (cheat grid queue, leave-roll guard)
-# + the manager assistant paid-round key + debt interest state
-# (in_debt, debt_interest_last_race) + is_custom on teams. v0.8.5:
-# manager assistant toggle on every team + celebration rounds_left
-# (transient, never saved) on every team, default empty; private —
-# stripped from the broadcast state, only ever sent to the owning
-# team). v0.7.3: F2 promotions reworked (a T&R driver still racing
-# in F2 keeps their F2 tally in the plain fields and their F1 results
-# in f1_* fields — f2_tr + f1_points / f1_wins / f1_podiums /
-# f1_best_pos / f1_best_finish_round; the v0.7.1 frozen-departure
-# tally (f2_left + frozen values) is DROPPED on load) + gender ("M" /
-# "F", backfilled from the five real female drivers, everyone else
-# "M"). v0.7.2: season snapshots carry relationship data (supplier /
+SAVE_VERSION = 22  # v0.9.1: the "Custom Team Retirements" toggle
+# (custom_team_retirements, default OFF) + the stored pool grows
+# 14 -> 19 (five more car companies) + the BMW / Maserati /
+# Bentley colours are spaced out. v0.9.0: stored teams (the 14-team
+# pool outside the grid) + joining/leaving state (cheat grid queue,
+# leave-roll guard) + the manager assistant paid-round key + debt
+# interest state (in_debt, debt_interest_last_race) + is_custom on
+# teams. v0.8.5: manager assistant toggle on every team +
+# celebration rounds_left (transient, never saved) on every team,
+# default empty; private — stripped from the broadcast state, only
+# ever sent to the owning team). v0.7.3: F2 promotions reworked (a
+# T&R driver still racing in F2 keeps their F2 tally in the plain
+# fields and their F1 results in f1_* fields — f2_tr + f1_points /
+# f1_wins / f1_podiums / f1_best_pos / f1_best_finish_round; the
+# v0.7.1 frozen-departure tally (f2_left + frozen values) is
+# DROPPED on load) + gender ("M" / "F", backfilled from the five
+# real female drivers, everyone else "M"). v0.7.2: season snapshots
+# carry relationship data (supplier /
 # supplied teams per year, captured at the rollover); the retirement
 # formula is reworked (chance from age 30, gentler ramp,
 # position-based decreases, NO maximum age). v0.7.1: random driver
@@ -391,7 +395,7 @@ def migrate_save(doc):
         team.setdefault("debt_interest_last_race", 0.0)
         team.setdefault("is_custom", team.get("name") not in _grid_names)
     # v0.9.0: the stored-teams pool — an older save has none, so it
-    # gains the 14-team pool (4 former teams + 10 car companies),
+    # gains the 19-team pool (4 former teams + 15 car companies),
     # minus any name already on the grid (a custom team could share
     # a stored team's name). A save that already has stored teams
     # keeps them (a team that left stays stored).
@@ -419,6 +423,41 @@ def migrate_save(doc):
     doc.setdefault("leave_roll_done", None)
     doc.pop("pending_popups", None)
     doc.setdefault("relation_proposals", [])
+    # v0.9.1 (4): the "Custom Team Retirements" toggle — an older
+    # save has none recorded, so it starts OFF (the automatic
+    # team-leaving roll runs, as before).
+    doc.setdefault("custom_team_retirements", False)
+    # v0.9.1 (3/5): the stored pool grows 14 -> 19 and three
+    # colours change. A save that already has stored teams gains
+    # the five new companies (appended, in pool order) and the new
+    # BMW / Maserati / Bentley colours — but ONLY where the stored
+    # colour is still the OLD pool colour, so a team that left the
+    # grid keeps the colour it raced with.
+    if "stored_teams" in doc:
+        from .data import STORED_TEAMS_2026
+        from .game import CUSTOM_TEAM_MONEY, CUSTOM_TEAM_REL
+        from .models import make_team
+        _v091_old_colours = {"BMW": "#0066B1", "Maserati": "#0E4C92",
+                             "Bentley": "#1F3A5F"}
+        _v091_new_colours = {e["name"]: e["colour"]
+                             for e in STORED_TEAMS_2026}
+        _have = {t.get("name") for t in doc["stored_teams"]}
+        _on_grid = {t.get("name") for t in doc.get("teams") or []}
+        for t in doc["stored_teams"]:
+            _old = _v091_old_colours.get(t.get("name"))
+            if _old and t.get("colour") == _old:
+                t["colour"] = _v091_new_colours[t["name"]]
+        for entry in STORED_TEAMS_2026:
+            if entry["name"] in _have or entry["name"] in _on_grid:
+                continue
+            stored = make_team({
+                "name": entry["name"], "colour": entry["colour"],
+                "money": CUSTOM_TEAM_MONEY, "c_wins": entry["c_wins"],
+                "perf": 150.0, "rel": CUSTOM_TEAM_REL,
+                "supplier": None, "sup_stage": 0,
+            })
+            stored["team_rep"] = 50.0
+            doc["stored_teams"].append(stored)
     # v0.6.6: pending donation requests between supplied teams.
     # v0.8.2: the championship celebration is transient (derived at
     # race end, shown once on the dashboard) — it is never saved.
