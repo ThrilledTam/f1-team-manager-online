@@ -2550,15 +2550,15 @@ def test_v03_market_compact_no_rep_history_grid():
         proc.terminate()
 
 
-def test_health_reports_v091():
-    """The live version string is v0.9.1 everywhere it is shown."""
+def test_health_reports_v092():
+    """The live version string is v0.9.2 everywhere it is shown."""
     from fastapi.testclient import TestClient
     from server import app
     client = TestClient(app)
-    assert client.get("/api/health").json()["version"] == "v0.9.1"
+    assert client.get("/api/health").json()["version"] == "v0.9.2"
     html = client.get("/").text
-    assert "<title>F1 Team Manager Online — v0.9.1</title>" in html
-    assert "Online · v0.9.1 beta" in html
+    assert "<title>F1 Team Manager Online — v0.9.2</title>" in html
+    assert "Online · v0.9.2 beta" in html
 
 
 # ---------------------------------------------------------------------------
@@ -6215,8 +6215,10 @@ def test_playwright_finances_shows_net_per_race_v064():
     """v0.6.4 client half: in a real browser, the Finances tab
     shows one signed net figure ("Net per race: +$X.XXM") near the
     top, with its breakdown. v0.9.0 (3): the breakdown is a TABLE —
-    the post-season injection (EPSCI), the per-race gains (EPRG) and
-    the per-race losses (salaries, fines, assistant, interest)."""
+    the per-race gains (EPRG) and the per-race losses (salaries,
+    fines, assistant, interest). v0.9.2 (2): the post-season
+    injection (EPSCI) is a YEARLY item on its own line ABOVE the
+    table, not a table row."""
     from playwright.sync_api import sync_playwright
 
     port, server, thread = _playwright_server()
@@ -6244,6 +6246,12 @@ def test_playwright_finances_shows_net_per_race_v064():
             assert "Post-season injection (EPSCI, yearly)" in fin, fin
             assert "Per-race gains (EPRG)" in fin, fin
             assert "Salaries" in fin, fin
+            # v0.9.2 (2): the EPSCI line is OUTSIDE (above) the
+            # per-race table — the table itself never mentions it,
+            # and in the box text it comes before the table header.
+            table_text = page.inner_text("#finances-box table")
+            assert "Post-season injection" not in table_text, table_text
+            assert fin.index("Post-season injection") < fin.index("Per race"), fin
             browser.close()
         assert not errors, errors
     finally:
@@ -10873,8 +10881,9 @@ def test_v082_driver_messages_capped_at_newest_five():
 
 
 def test_v082_music_playlist_data_shuffle_and_volume():
-    """Playlist data: 15 songs, each with title/artist/YouTube ID/
-    gain, IDs unique and 11 chars. Shuffle: a full cycle plays every
+    """Playlist data: 8 songs (v0.9.2 — Matthew's own playlist
+    replaced the old 30), each with title/artist/YouTube ID/gain,
+    IDs unique and 11 chars. Shuffle: a full cycle plays every
     song once, and a reshuffle never repeats the just-played song
     first. Volume: 50 = default, 0 = mute, 100 = max, gains clamp."""
     pytest.importorskip("playwright")
@@ -10895,22 +10904,19 @@ def test_v082_music_playlist_data_shuffle_and_volume():
             # channel, with Brian Tyler's own upload as fallback.
             assert data["theme"]["fallbackId"] == "U4AfqxGJl00"
             pl = data["playlist"]
-            assert len(pl) == 30  # v0.9.0 (10): the playlist doubles
+            assert len(pl) == 8  # v0.9.2 (3): Matthew's 8 songs only
             import re as _re
             ids = [t["id"] for t in pl]
-            assert len(set(ids)) == 30
+            assert len(set(ids)) == 8
             for t in pl:
                 assert t["title"] and t["artist"]
                 assert _re.fullmatch(r"[A-Za-z0-9_-]{11}", t["id"]), t
                 assert 0.5 <= t["gain"] <= 1.5
             titles = {t["title"] for t in pl}
-            for want in ("You're The Best", "Move Your Body",
-                         "Drugs from Amsterdam", "Levitate",
-                         "Kings & Queens", "Eye of the Tiger",
-                         "We Are the Champions", "Don't Stop Me Now",
-                         "Uptown Funk", "Can't Stop the Feeling!",
-                         "Happy", "Shut Up and Dance", "September",
-                         "Lose Yourself", "Stronger"):
+            for want in ("Behind My Loud Sound", "Hit Hard Hit Harder",
+                         "Run It Up", "Channel Me Towards Greatness",
+                         "I Rise", "Chasing Daylight",
+                         "Satisfaction", "Move Your Body"):
                 assert want in titles, want
             assert page.evaluate("""() => {
                 const ids = window.F1UI.musicPlaylist.map(t => t.id);
@@ -11883,7 +11889,7 @@ def test_v085_celebration_rounds_left_wording():
 
 def test_v085_server_music_state_and_skip_vote():
     """v0.8.5 (8/10): the server holds per-room music state — a
-    shared shuffled queue of all 15 songs, the current track with
+    shared shuffled queue of all 8 songs, the current track with
     its start time, and the skip-vote state. A lone human's vote
     skips immediately; with two humans both must vote; a second
     vote from the same player is refused; an expired vote is
@@ -11902,14 +11908,14 @@ def test_v085_server_music_state_and_skip_vote():
     # The queue is a permutation of the whole playlist.
     m = srv.room_music(room)
     assert sorted(m["queue"]) == sorted(t["id"] for t in srv.MUSIC_PLAYLIST)
-    assert len(m["queue"]) == 30  # v0.9.0 (10): the playlist doubles
+    assert len(m["queue"]) == 8  # v0.9.2 (3): Matthew's 8 songs only
     # Advancing walks the whole queue, then reshuffles without
     # repeating the just-played song first.
     seen = [srv.music_current(room)["id"]]
-    for _ in range(29):
+    for _ in range(7):
         srv.music_advance(room)
         seen.append(srv.music_current(room)["id"])
-    assert len(set(seen)) == 30
+    assert len(set(seen)) == 8
     srv.music_advance(room)
     assert srv.music_current(room)["id"] != seen[-1]
     # Two humans: one vote opens the window, it does not skip.
@@ -11953,7 +11959,7 @@ def test_v085_server_playlist_matches_client():
     """v0.8.5 (8): the server's playlist is the same songs, in
     the same order, as the client's MUSIC_PLAYLIST — a room and a
     lobby can never disagree about which song a track id means.
-    v0.9.0 (10): the playlist doubles to 30 songs."""
+    v0.9.2 (3): the playlist is Matthew's 8 songs only."""
     import re
     import server as srv
     html = (Path(__file__).parent.parent / "static" / "index.html").read_text()
@@ -11962,11 +11968,11 @@ def test_v085_server_playlist_matches_client():
     client = re.findall(
         r'\{ title: "(.*?)", artist: "(.*?)", id: "(.*?)", gain: ([\d.]+) \}',
         m.group(1))
-    assert len(client) == 30
+    assert len(client) == 8
     server = [(t["title"], t["artist"], t["id"], t["gain"])
               for t in srv.MUSIC_PLAYLIST]
     assert server == [(t, a, i, float(g)) for (t, a, i, g) in client]
-    assert len({t["id"] for t in srv.MUSIC_PLAYLIST}) == 30
+    assert len({t["id"] for t in srv.MUSIC_PLAYLIST}) == 8
 
 
 def test_v085_manager_assistant_migration_v19_to_v20():
@@ -13358,10 +13364,10 @@ def test_v091_client_coloured_lists_and_yearly_label():
     """v0.9.1 (6/7): team names are coloured in the lists — the
     dashboard header, the winter-break review, the ready/waiting
     pills, the celebration, the lobby player pills and the cheats
-    pop-ups — and the Finances row reads as a YEARLY injection.
-    Native <select> options (propose targets, stored/grid pickers,
-    driver pickers) cannot be coloured — they are the documented
-    exception, so they are not asserted here."""
+    pop-ups — and the Finances line reads as a YEARLY injection.
+    (v0.9.2 (1) replaced the uncolourable native <select> team
+    pickers with colour-slot grids — see
+    test_v092_team_slot_grids_browser.)"""
     import re
     html = (Path(__file__).parent.parent / "static" / "index.html").read_text()
     assert "Post-season injection (EPSCI, yearly)" in html
@@ -13468,6 +13474,127 @@ def test_v091_browser_season_detail_trophies():
             assert "🏆4" in vet.inner_text(), vet.inner_text()
             bot = rows.filter(has_text="BOTTAS").first
             assert "🏆" not in bot.inner_text(), bot.inner_text()
+            browser.close()
+        assert not errors, errors
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+# ---------------------------------------------------------------------------
+# v0.9.2 — team pickers as 4-column colour-slot grids, the yearly
+# injection above the Finances table, Matthew's 8-song playlist.
+# ---------------------------------------------------------------------------
+
+def test_v092_team_slot_grids_browser():
+    """v0.9.2 (1): every team picker is a 4-column grid of colour
+    slots — the team's colour as the background, its name on top
+    in black (light background) or white (dark). The lobby team
+    list lays out in exactly 4 columns; Haas (light grey) gets
+    black text and Red Bull (dark blue) white; clicking a slot
+    takes the team. The stored-team picker (custom-team form) is
+    the same grid: clicking a stored slot moves the selection
+    ring to it. No team <select> dropdowns remain."""
+    pytest.importorskip("playwright")
+    from playwright.sync_api import sync_playwright
+    port, server, thread = _playwright_server()
+    errors = []
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(f"http://127.0.0.1:{port}/")
+            # The luminance helper itself: light -> black text,
+            # dark -> white text.
+            assert page.evaluate(
+                "window.F1UI.slotTextColour('#D5D7D8')") == "#000"
+            assert page.evaluate(
+                "window.F1UI.slotTextColour('#145984')") == "#fff"
+            assert page.evaluate(
+                "window.F1UI.slotTextColour('#75F1D3')") == "#000"
+            page.fill("#home-nick", "Max")
+            page.click("#btn-create")
+            page.locator("#screen-lobby").wait_for(state="visible",
+                                                   timeout=10000)
+            page.click("#btn-new-career")
+            page.locator("#team-list .team-slot").first.wait_for(
+                state="visible", timeout=10000)
+            layout = page.evaluate("""() => {
+                const grid = document.querySelector('#team-list');
+                const slots = [...grid.querySelectorAll('.team-slot')];
+                const xs = [...new Set(slots.map(
+                    s => Math.round(s.getBoundingClientRect().left)))];
+                const byName = {};
+                for(const s of slots){
+                    const b = s.querySelector('b');
+                    if(b) byName[b.textContent] = {
+                        bg: getComputedStyle(s).backgroundColor,
+                        fg: getComputedStyle(s).color,
+                    };
+                }
+                return {columns: xs.length, count: slots.length, byName,
+                        gridCols: getComputedStyle(grid)
+                            .gridTemplateColumns.split(' ').length};
+            }""")
+            assert layout["count"] == 11, layout
+            assert layout["columns"] == 4, layout
+            assert layout["gridCols"] == 4, layout
+            # Haas #D5D7D8 (light) -> black text; Red Bull #145984
+            # (dark) -> white text; Mercedes #75F1D3 -> black.
+            assert layout["byName"]["Haas"]["fg"] == "rgb(0, 0, 0)", layout
+            assert layout["byName"]["Red Bull"]["fg"] == "rgb(255, 255, 255)", layout
+            assert layout["byName"]["Mercedes"]["fg"] == "rgb(0, 0, 0)", layout
+            # The stored-team picker is a slot grid too: clicking a
+            # stored slot moves the selection ring to it.
+            page.wait_for_selector("#custom-stored .team-slot",
+                                   timeout=10000)
+            stored = page.evaluate("""() => {
+                const slots = [...document.querySelectorAll(
+                    '#custom-stored .team-slot')];
+                const before = slots.findIndex(
+                    s => s.classList.contains('sel'));
+                slots[3].querySelector('.slot-pick').click();
+                const after = [...document.querySelectorAll(
+                    '#custom-stored .team-slot')].findIndex(
+                    s => s.classList.contains('sel'));
+                return {count: slots.length, before, after,
+                        picked: slots[3].dataset.value};
+            }""")
+            assert stored["count"] == 19, stored
+            assert stored["before"] == 0, stored
+            assert stored["after"] == 3, stored
+            # Clicking a lobby slot takes the team (the slot becomes
+            # "yours" and the start button appears).
+            page.evaluate("""() => {
+                const rows = [...document.querySelectorAll('#team-list > *')];
+                rows.find(r => r.textContent.includes('McLaren'))
+                    .querySelector('[data-team]').click();
+            }""")
+            # The pick round-trips through the server, so wait for
+            # the slot itself to flip to "yours" (the start button
+            # shows for the host either way).
+            page.wait_for_function("""() => {
+                const rows = [...document.querySelectorAll('#team-list > *')];
+                const mc = rows.find(r => r.textContent.includes('McLaren'));
+                return mc && mc.classList.contains('sel')
+                    && mc.textContent.includes('yours');
+            }""", timeout=10000)
+            page.locator("#btn-start-career").wait_for(state="visible",
+                                                       timeout=10000)
+            mine = page.evaluate("""() => {
+                const rows = [...document.querySelectorAll('#team-list > *')];
+                const mc = rows.find(r => r.textContent.includes('McLaren'));
+                return {sel: mc.classList.contains('sel'),
+                        text: mc.textContent};
+            }""")
+            assert mine["sel"], mine
+            assert "yours" in mine["text"], mine
+            # No team <select> dropdowns remain anywhere.
+            leftovers = page.evaluate("""() =>
+                [...document.querySelectorAll('select')].map(s => s.id || s.className)
+                    .filter(x => /stored|donate-team|propose-team|join-team|leave-team/.test(x))""")
+            assert leftovers == [], leftovers
             browser.close()
         assert not errors, errors
     finally:
