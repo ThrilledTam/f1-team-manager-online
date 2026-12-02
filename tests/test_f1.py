@@ -2349,29 +2349,30 @@ def test_race_history_top3_has_team_id():
 
 
 def test_champion_history_prefill_and_append():
-    """Champion history starts with the real 2010–2025 table (16
-    rows, no 2026 pre-fill), and a completed in-game season appends
-    a row with the sim's champion: age at season start, team,
-    points, cumulative trophies, and the constructors' winner."""
+    """Champion history starts with the real 2000–2025 table (26
+    rows, no 2026 pre-fill — v0.9.3 extended it down from 2010),
+    and a completed in-game season appends a row with the sim's
+    champion: age at season start, team, points, cumulative
+    trophies, and the constructors' winner."""
     from f1 import race as race_mod
     career = game.build_new_career("Test", "Matthew")
     hist = career["champion_history"]
-    assert len(hist) == 16
-    assert [r["year"] for r in hist] == list(range(2010, 2026))
-    assert hist[0] == {"year": 2010, "driver": "Sebastian Vettel", "age": 22,
-                       "team": "Red Bull", "points": 256, "trophies": 1,
-                       "winning_team": "Red Bull"}
+    assert len(hist) == 26
+    assert [r["year"] for r in hist] == list(range(2000, 2026))
+    assert hist[0] == {"year": 2000, "driver": "Michael Schumacher", "age": 31,
+                       "team": "Ferrari", "points": 108, "trophies": 3,
+                       "winning_team": "Ferrari"}
     # 2021: Verstappen won the drivers' title, Mercedes the
     # constructors' — the table keeps them separate on purpose.
-    assert hist[11]["driver"] == "Max Verstappen"
-    assert hist[11]["points"] == 395.5 and hist[11]["trophies"] == 1
-    assert hist[11]["winning_team"] == "Mercedes"
+    assert hist[21]["driver"] == "Max Verstappen"
+    assert hist[21]["points"] == 395.5 and hist[21]["trophies"] == 1
+    assert hist[21]["winning_team"] == "Mercedes"
     # 2024: same split the other way (McLaren won the constructors').
-    assert hist[14]["winning_team"] == "McLaren"
+    assert hist[24]["winning_team"] == "McLaren"
     assert hist[-1]["driver"] == "Lando Norris" and hist[-1]["points"] == 423
     # Hamilton's counts include his 2008 title (2014 is x2).
-    assert hist[4]["driver"] == "Lewis Hamilton" and hist[4]["trophies"] == 2
-    assert hist[10]["trophies"] == 7  # 2020, his seventh title
+    assert hist[14]["driver"] == "Lewis Hamilton" and hist[14]["trophies"] == 2
+    assert hist[20]["trophies"] == 7  # 2020, his seventh title
     # Play a full season and capture the expected champion BEFORE the
     # rollover resets points and ticks ages.
     career = two_human_career()
@@ -2397,17 +2398,18 @@ def test_champion_history_prefill_and_append():
         game.vote_next(career, pid, rng=rng)
     assert career["phase"] == "winter_break"
     assert career["year"] == 2027
-    assert len(career["champion_history"]) == 17
+    assert len(career["champion_history"]) == 27
     assert career["champion_history"][-1] == expected
     # The champion's age ticked up after the row was recorded.
     assert game.get_driver(career, champ["id"])["age"] == expected["age"] + 1
 
 
 def test_save_v5_migration_prefills_champion_history():
-    """Old saves gain the 2010–2025 champion table on load; an
-    in-game champion row (e.g. a simulated 2026) is kept, and the
-    save format is v5."""
-    from f1.data import CHAMPION_HISTORY_2010_2025
+    """Old saves gain the 2000–2025 champion table on load (v0.9.3
+    extended it down from 2010 — an old save picks the 2000–2009
+    rows up); an in-game champion row (e.g. a simulated 2026) is
+    kept, and the save format is v5."""
+    from f1.data import CHAMPION_HISTORY_2000_2025
     v4_doc = {
         "version": 4, "name": "Old", "host": "Matthew", "year": 2026,
         "round": 5, "season_index": 0, "phase": "round",
@@ -2420,15 +2422,15 @@ def test_save_v5_migration_prefills_champion_history():
                                     "team": "Ferrari"}]}],
     }
     migrated = migrate_save(v4_doc)
-    assert [r["year"] for r in migrated["champion_history"]] == list(range(2010, 2026))
-    assert migrated["champion_history"][0]["driver"] == "Sebastian Vettel"
+    assert [r["year"] for r in migrated["champion_history"]] == list(range(2000, 2026))
+    assert migrated["champion_history"][0]["driver"] == "Michael Schumacher"
     # top3 entries gain team_id (resolved from the team name).
     assert migrated["race_history"][0]["top3"][0]["team_id"] is None  # no Ferrari team in this doc
     # A v4 save that already played a 2026 season keeps its row.
     v4_doc["champion_history"] = [
         {"year": 2026, "driver": "Kimi Antonelli", "team": "Mercedes", "points": 238}]
     migrated = migrate_save(v4_doc)
-    assert len(migrated["champion_history"]) == 17
+    assert len(migrated["champion_history"]) == 27
     assert migrated["champion_history"][-1]["year"] == 2026
     assert migrated["champion_history"][-1]["driver"] == "Kimi Antonelli"
     assert migrated["champion_history"][-1]["age"] is None  # pre-v0.3 row
@@ -2438,8 +2440,8 @@ def test_save_v5_migration_prefills_champion_history():
         meta = save_career(career, "v5 test", tmp)
         loaded = load_save(tmp, meta["save_id"])
         assert loaded["version"] == 22
-        assert len(loaded["champion_history"]) == 16
-        assert loaded["champion_history"][0]["year"] == 2010
+        assert len(loaded["champion_history"]) == 26
+        assert loaded["champion_history"][0]["year"] == 2000
 
 
 def test_v03_market_compact_no_rep_history_grid():
@@ -2550,15 +2552,15 @@ def test_v03_market_compact_no_rep_history_grid():
         proc.terminate()
 
 
-def test_health_reports_v092():
-    """The live version string is v0.9.2 everywhere it is shown."""
+def test_health_reports_v093():
+    """The live version string is v0.9.3 everywhere it is shown."""
     from fastapi.testclient import TestClient
     from server import app
     client = TestClient(app)
-    assert client.get("/api/health").json()["version"] == "v0.9.2"
+    assert client.get("/api/health").json()["version"] == "v0.9.3"
     html = client.get("/").text
-    assert "<title>F1 Team Manager Online — v0.9.2</title>" in html
-    assert "Online · v0.9.2 beta" in html
+    assert "<title>F1 Team Manager Online — v0.9.3</title>" in html
+    assert "Online · v0.9.3 beta" in html
 
 
 # ---------------------------------------------------------------------------
@@ -6565,14 +6567,14 @@ def test_season_snapshots_reconstructed_from_history():
 
 
 def test_real_standings_load_and_season_detail():
-    """v0.7.0: the baked-in real 2010–2025 standings — 16 seasons,
-    371 driver rows, 169 constructor rows. 2025 shows Norris 423
-    and McLaren 833; Lotterer's 2014 row has a null pos; 2021 shows
-    the .5 points (Verstappen 395.5). Unknown years and in-game
-    years with no snapshot return None."""
-    assert len(game.REAL_STANDINGS) == 16
-    assert sum(len(v["drivers"]) for v in game.REAL_STANDINGS.values()) == 371
-    assert sum(len(v["constructors"]) for v in game.REAL_STANDINGS.values()) == 169
+    """v0.7.0: the baked-in real standings — 26 seasons (2000–2025
+    since v0.9.3), 619 driver rows, 276 constructor rows. 2025
+    shows Norris 423 and McLaren 833; Lotterer's 2014 row has a
+    null pos; 2021 shows the .5 points (Verstappen 395.5). Unknown
+    years and in-game years with no snapshot return None."""
+    assert len(game.REAL_STANDINGS) == 26
+    assert sum(len(v["drivers"]) for v in game.REAL_STANDINGS.values()) == 619
+    assert sum(len(v["constructors"]) for v in game.REAL_STANDINGS.values()) == 276
     career = game.build_new_career("Test", "Matthew")
     d25 = game.get_season_detail(career, 2025)
     assert d25["source"] == "real"
@@ -6587,7 +6589,7 @@ def test_real_standings_load_and_season_detail():
     d21 = game.get_season_detail(career, 2021)
     verstappen = next(d for d in d21["drivers"] if d["name"] == "Max Verstappen")
     assert verstappen["points"] == 395.5
-    assert game.get_season_detail(career, 2009) is None
+    assert game.get_season_detail(career, 1999) is None  # before the 2000–2025 bake
     assert game.get_season_detail(career, 2026) is None  # no season played yet
     assert game.get_season_detail(career, "not a year") is None
 
@@ -13404,9 +13406,10 @@ def test_v091_season_detail_trophies_cumulative():
     assert by20["Lewis Hamilton"] == 7
     assert by20["Valtteri Bottas"] == 0
     assert by20["Sebastian Vettel"] == 4
-    # Raikkonen won in 2007, but the champion-history rows only go
-    # back to 2010 — the prescribed derivation reads 0 for him.
-    assert by20["Kimi Räikkönen"] == 0
+    # Räikkönen won in 2007 — since v0.9.3 the champion-history
+    # rows go back to 2000, so his title now resolves (he read 0
+    # under the old 2010–2025 bake).
+    assert by20["Kimi Räikkönen"] == 1
     # Game year: the snapshot carries cha at snapshot time.
     for d in career["drivers"]:
         d["age"] = 25
@@ -13595,6 +13598,335 @@ def test_v092_team_slot_grids_browser():
                 [...document.querySelectorAll('select')].map(s => s.id || s.className)
                     .filter(x => /stored|donate-team|propose-team|join-team|leave-team/.test(x))""")
             assert leftovers == [], leftovers
+            browser.close()
+        assert not errors, errors
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+# ---------------------------------------------------------------------------
+# v0.9.3 — cheats swap-a-team, the Projected Prize column, champion
+# history down to 2000.
+# ---------------------------------------------------------------------------
+
+
+def test_v093_swap_preserves_and_rebrands():
+    """v0.9.3 (1): a stored identity buys a grid team — the grid team
+    keeps its money, perf, points, drivers and owner; only the
+    identity (name, colour, titles, reputation) changes, and the
+    outgoing identity lands in the stored pool with its stats."""
+    career = two_human_career()
+    # teams[0] is Matthew's human-owned team in the two-human career.
+    grid_team = career["teams"][0]
+    grid_name = grid_team["name"]
+    grid_team["money"] = 17.25
+    grid_team["points"] = 41
+    grid_team["season_wins"] = 1
+    old_id = grid_team["id"]
+    old_colour, old_cwins = grid_team["colour"], grid_team["c_wins"]
+    old_rep = grid_team["team_rep"]
+    old_perf = grid_team["perf"]
+    old_owner = grid_team["owner_player_id"]
+    assert old_owner == "p-matthew"
+    drivers_before = sorted(d["id"] for d in game.team_drivers(career, grid_team))
+    stored = game.stored_team_by_name(career, "Lotus")
+    lotus_colour, lotus_cwins, lotus_id = stored["colour"], stored["c_wins"], stored["id"]
+    stored["team_rep"] = 61.5  # distinctive, to prove the rep transfers
+    # A historical race row keeps referencing the OLD id.
+    career["race_history"] = [{
+        "year": 2026, "round": 1, "race": "Bahrain Grand Prix",
+        "top3": [{"driver": "X", "team": grid_name,
+                  "team_id": old_id}]}]
+    ok, why = game.team_swaps_identity(career, grid_team, stored)
+    assert ok, why
+    # The grid team is now Lotus, operationally unchanged.
+    lotus = team_by_name(career, "Lotus")
+    assert lotus is grid_team
+    assert lotus["id"] == lotus_id
+    assert lotus["colour"] == lotus_colour
+    assert lotus["c_wins"] == lotus_cwins == 7
+    assert lotus["team_rep"] == 61.5  # stored rep, no return dip
+    assert lotus["money"] == 17.25
+    assert lotus["perf"] == old_perf
+    assert lotus["points"] == 41 and lotus["season_wins"] == 1
+    assert lotus["owner_player_id"] == old_owner
+    assert sorted(d["id"] for d in game.team_drivers(career, lotus)) == drivers_before
+    for d in game.team_drivers(career, lotus):
+        assert d["team_id"] == lotus_id
+    # The outgoing identity is stored with its stats — and its id,
+    # so the old race row still resolves to the old team.
+    out = game.stored_team_by_name(career, grid_name)
+    assert out is not None and out["id"] == old_id
+    assert out["colour"] == old_colour and out["c_wins"] == old_cwins
+    assert out["team_rep"] == old_rep
+    assert game.stored_team_by_name(career, "Lotus") is None
+    assert career["race_history"][0]["top3"][0]["team_id"] == old_id
+    # The swap is announced: transfer log + Media.
+    assert any(f"Lotus takes over {grid_name}" in t["text"]
+               for t in career["transfers"])
+    assert any(f"Lotus have bought {grid_name}" in m["text"]
+               for m in career["media_rumours"])
+    # Bad refs fail cleanly.
+    ok, why = game.team_swaps_identity(career, lotus, out)
+    assert ok  # swapping back is a normal swap
+    ok, why = game.cheat_swap_team(career, "Nope", "Lotus")
+    assert not ok and "No team Nope" in why
+    ok, why = game.cheat_swap_team(career, grid_name, "Nope")
+    assert not ok and "No stored team Nope" in why
+
+
+def test_v093_swap_relations_toggle():
+    """v0.9.3 (1): the keep-relations toggle — ON carries the team's
+    customer/junior deals (and pending proposals) to the new
+    identity; OFF ends every deal involving the team."""
+    career = game.build_new_career("Test", "Matthew")
+    mercedes = team_by_name(career, "Mercedes")
+    mclaren = team_by_name(career, "McLaren")
+    assert mclaren["supplier_id"] == mercedes["id"]  # 2026 starting deal
+    career["relation_proposals"] = [{
+        "id": "p1", "kind": "customer", "proposer_team_id": mercedes["id"],
+        "target_team_id": team_by_name(career, "Audi")["id"],
+        "supplier_team_id": mercedes["id"],
+        "customer_team_id": team_by_name(career, "Audi")["id"]}]
+    old_merc_id = mercedes["id"]
+    ok, why = game.cheat_swap_team(career, "Mercedes", "Lotus",
+                                   keep_relations=True)
+    assert ok, why
+    # Mid-season: queued. Apply at the winter-break open.
+    assert len(career["cheat_grid_queue"]) == 1
+    game.process_cheat_grid_queue(career)
+    lotus = team_by_name(career, "Lotus")
+    assert lotus["id"] != old_merc_id
+    # McLaren's deal carried over to the new identity.
+    assert mclaren["supplier_id"] == lotus["id"]
+    assert mclaren["supplier_name"] == "Lotus"
+    assert mclaren["sup_stage"] == 1 and mclaren["relation_years"] == 2
+    # The pending proposal's ids followed too.
+    prop = career["relation_proposals"][0]
+    assert prop["proposer_team_id"] == lotus["id"]
+    assert prop["supplier_team_id"] == lotus["id"]
+    # OFF: swap Ferrari (supplies Haas + Cadillac) with the toggle
+    # off — both customers become independent, proposals expire.
+    career["phase"] = "winter_break"
+    ferrari = team_by_name(career, "Ferrari")
+    career["relation_proposals"].append({
+        "id": "p2", "kind": "customer",
+        "proposer_team_id": team_by_name(career, "Audi")["id"],
+        "target_team_id": ferrari["id"],
+        "supplier_team_id": ferrari["id"],
+        "customer_team_id": team_by_name(career, "Audi")["id"]})
+    ok, why = game.cheat_swap_team(career, "Ferrari", "Renault",
+                                   keep_relations=False)
+    assert ok, why
+    for name in ("Haas", "Cadillac"):
+        t = team_by_name(career, name)
+        assert t["supplier_id"] is None and t["sup_stage"] == 0, name
+    assert all(p["id"] != "p2" for p in career["relation_proposals"])
+    # The kept Lotus proposal survives the Ferrari swap.
+    assert any(p["id"] == "p1" for p in career["relation_proposals"])
+
+
+def test_v093_swap_queue_and_immediate():
+    """v0.9.3 (1): a mid-season swap queues and applies at the
+    winter-break open; a winter-break swap applies immediately; a
+    queued swap whose team vanished is dropped with a Media entry.
+    Also the queued force-LEAVE regression (v0.9.3 fix: the queue
+    processor looked the team up by id while the menu queues names,
+    so a queued leave silently did nothing)."""
+    career = game.build_new_career("Test", "Matthew")
+    ok, why = game.cheat_swap_team(career, "Haas", "Sauber")
+    assert ok and "winter break" in why
+    assert team_by_name(career, "Haas")["name"] == "Haas"  # not yet
+    assert career["cheat_grid_queue"][0]["kind"] == "swap"
+    assert career["cheat_grid_queue"][0]["keep_relations"] is True
+    msgs = game.process_cheat_grid_queue(career)
+    assert any("Sauber takes over Haas" in m for m in msgs), msgs
+    assert team_by_name(career, "Sauber")["name"] == "Sauber"
+    assert game.stored_team_by_name(career, "Haas") is not None
+    assert career["cheat_grid_queue"] == []
+    # In a winter break the swap is immediate (no queue).
+    career["phase"] = "winter_break"
+    ok, why = game.cheat_swap_team(career, "Sauber", "Haas")
+    assert ok and "Haas takes over Sauber" in why
+    assert career["cheat_grid_queue"] == []
+    assert team_by_name(career, "Haas")["name"] == "Haas"
+    # A queued swap whose stored team joins the grid first (the
+    # join was queued ahead of it) is dropped at the break, with a
+    # Media entry.
+    career["phase"] = "round"
+    ok, _ = game.cheat_force_grid(career, "Porsche", True)  # queued first
+    assert ok
+    ok, _ = game.cheat_swap_team(career, "Audi", "Porsche")
+    assert ok
+    media_before = len(career["media_rumours"])
+    msgs = game.process_cheat_grid_queue(career)
+    assert any("swap dropped" in m for m in msgs), msgs
+    assert team_by_name(career, "Audi")["name"] == "Audi"  # untouched
+    assert team_by_name(career, "Porsche")["name"] == "Porsche"
+    assert len(career["media_rumours"]) > media_before
+    assert any("takeover of Audi fell through" in m["text"]
+               for m in career["media_rumours"])
+    # Queued force-leave regression: queue mid-season, apply at WB.
+    ok, _ = game.cheat_force_grid(career, "Williams", False)
+    assert ok
+    msgs = game.process_cheat_grid_queue(career)
+    assert any("Williams leaves" in m for m in msgs), msgs
+    assert not any(t["name"] == "Williams" for t in career["teams"])
+    assert game.stored_team_by_name(career, "Williams") is not None
+
+
+def test_v093_projected_prize():
+    """v0.9.3 (2): the Projected Prize is the end-of-season prize
+    money ALONE (not the EPSCI) for the position currently held —
+    the same formula end_of_season pays, from one shared helper."""
+    from f1 import rules as rules_mod
+    assert rules_mod.prize_money_for_pos(1) == 12.0
+    assert abs(rules_mod.prize_money_for_pos(2) - 9.7) < 1e-9
+    assert abs(rules_mod.prize_money_for_pos(11) - 3.85) < 1e-9
+    assert abs(rules_mod.prize_money_for_pos(12) - 3.2) < 1e-9
+    # The EPSCI stays separate (prize + EPSCI would be 22.0 at P1).
+    assert rules_mod.finance_estimates(1)["epsci"] == 10.0
+    career = game.build_new_career("Test", "Matthew")
+    state = game.public_state(career, False)
+    assert state["prize_by_pos"] == [12.0, 9.7, 9.05, 8.4, 7.75, 7.1,
+                                     6.45, 5.8, 5.15, 4.5, 3.85, 3.2]
+    # end_of_season pays exactly the helper's amount (plus the
+    # separate EPSCI): rig a clean finish order and compare the
+    # money each team gains at the rollover.
+    for i, t in enumerate(career["teams"]):
+        t["points"] = 1000 - i * 10
+        t["season_wins"] = 0
+        t["money"] = 50.0
+    ranked_names = [t["name"] for t in career["teams"]]
+    game.end_of_season(career, rng=seeded(3))
+    for pos, name in enumerate(ranked_names, start=1):
+        gained = team_by_name(career, name)["money"] - 50.0
+        expected = (rules_mod.prize_money_for_pos(pos)
+                    + rules_mod.finance_estimates(pos)["epsci"])
+        assert abs(gained - expected) < 1e-6, (name, pos, gained, expected)
+
+
+def test_v093_champion_history_2000():
+    """v0.9.3 (3): the baked history reaches 2000 — champion rows
+    carry cumulative trophies from the real record, the 2000s
+    season details resolve (incl. pre-2000 titles via the seed),
+    and old saves gain the 2000–2009 rows on migration."""
+    career = game.build_new_career("Test", "Matthew")
+    hist = {h["year"]: h for h in career["champion_history"]}
+    assert hist[2000]["driver"] == "Michael Schumacher"
+    assert hist[2000]["trophies"] == 3  # incl. 1994/95
+    assert hist[2000]["points"] == 108
+    assert hist[2004]["trophies"] == 7
+    assert hist[2005]["driver"] == "Fernando Alonso"
+    assert hist[2005]["trophies"] == 1 and hist[2006]["trophies"] == 2
+    assert hist[2007]["driver"] == "Kimi Räikkönen"
+    assert hist[2007]["trophies"] == 1
+    assert hist[2008]["driver"] == "Lewis Hamilton"
+    assert hist[2008]["winning_team"] == "Ferrari"  # Massa nearly won it
+    assert hist[2009]["driver"] == "Jenson Button"
+    assert hist[2009]["team"] == "Brawn"
+    # Season details for the 2000s.
+    d04 = game.get_season_detail(career, 2004)
+    assert d04["source"] == "real"
+    schu = d04["drivers"][0]
+    assert schu["name"] == "Michael Schumacher" and schu["cha"] == 7
+    assert schu["points"] == 148.0 and schu["wins"] == 13
+    assert d04["constructors"][0]["name"] == "Ferrari"
+    assert d04["constructors"][0]["points"] == 262.0
+    d00 = game.get_season_detail(career, 2000)
+    by00 = {d["name"]: d["cha"] for d in d00["drivers"]}
+    assert by00["Michael Schumacher"] == 3
+    assert by00["Mika Häkkinen"] == 2  # 1998/99, via the pre-2000 seed
+    d03 = game.get_season_detail(career, 2003)
+    by03 = {d["name"]: d["cha"] for d in d03["drivers"]}
+    assert by03["Jacques Villeneuve"] == 1  # 1997, via the seed
+    assert by03["Michael Schumacher"] == 6
+    d09 = game.get_season_detail(career, 2009)
+    assert d09["constructors"][0]["name"] == "Brawn"
+    assert d09["constructors"][0]["points"] == 172.0
+    # A save carrying only the 2010–2025 rows gains 2000–2009.
+    from f1.data import CHAMPION_HISTORY_2000_2025
+    doc = {"version": 22, "name": "Old", "host": "Matthew", "year": 2029,
+           "round": 2, "phase": "round", "teams": [], "drivers": [],
+           "champion_history": [dict(r) for r in CHAMPION_HISTORY_2000_2025
+                                if r["year"] >= 2010]}
+    migrated = migrate_save(doc)
+    assert [r["year"] for r in migrated["champion_history"]] == list(range(2000, 2026))
+    assert migrated["version"] == 22
+
+
+def test_v093_browser_swap_prize_and_history():
+    """v0.9.3 (browser): the constructors' standings show the
+    Projected Prize column (P1 $12.00M, P2 $9.70M, P11 $3.85M);
+    the cheats grid card offers the swap pickers + keep-relations
+    toggle and a mid-season swap queues; the 2004 champion year
+    opens with 🏆7 for Schumacher."""
+    pytest.importorskip("playwright")
+    from playwright.sync_api import sync_playwright
+    port, server, thread = _playwright_server()
+    errors = []
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(f"http://127.0.0.1:{port}/")
+            page.fill("#home-nick", "Max")
+            page.click("#btn-create")
+            page.locator("#screen-lobby").wait_for(state="visible",
+                                                   timeout=10000)
+            page.click("#btn-new-career")
+            page.locator("#team-list button[data-team]").first.wait_for(
+                state="visible", timeout=10000)
+            page.locator("#team-list button[data-team]").first.click()
+            page.click("#btn-start-career")
+            page.locator("#screen-game").wait_for(state="visible",
+                                                  timeout=10000)
+            # (2) Projected Prize column, between Team and Pts (the
+            # constructors' table is the second one in the tab).
+            page.click('[data-tab="standings"]')
+            page.locator("#tab-standings:not(.hidden)").wait_for(
+                state="visible", timeout=10000)
+            con_table = page.locator("#standings-box table").nth(1)
+            heads = con_table.locator("th").all_inner_texts()
+            assert heads == ["Pos", "Team", "Projected Prize", "Pts",
+                             "Wins"], heads
+            con_rows = con_table.locator("tr").all_inner_texts()[1:]
+            assert len(con_rows) == 11, con_rows
+            assert "$12.00M" in con_rows[0], con_rows[0]
+            assert "$9.70M" in con_rows[1], con_rows[1]
+            assert "$3.85M" in con_rows[10], con_rows[10]
+            # (3) The 2004 year opens with Schumacher's 7 trophies.
+            page.click('[data-tab="history"]')
+            page.locator("#tab-history:not(.hidden)").wait_for(
+                state="visible", timeout=10000)
+            page.click('.season-link[data-season-year="2004"]')
+            overlay = page.locator('.ov-panel[data-overlay="season"]')
+            overlay.wait_for(state="visible", timeout=15000)
+            schu = overlay.locator(".ov-body tr").filter(
+                has_text="SCHUMACHER").first
+            assert "🏆7" in schu.inner_text(), schu.inner_text()
+            page.locator('.ov-panel[data-overlay="season"] '
+                         '[data-ov-close]').first.click()
+            # (1) The cheats swap UI queues a mid-season swap.
+            page.click('[data-tab="notes"]')
+            page.locator("#tab-notes:not(.hidden)").wait_for(
+                state="visible", timeout=10000)
+            page.fill("#note-text", "chmenU")
+            page.click("#btn-note-add")
+            page.locator("#screen-cheats:not(.hidden)").wait_for(
+                state="visible", timeout=10000)
+            assert page.locator("[data-cheat-swap-team]").count() == 1
+            keep = page.locator("[data-cheat-swap-keep-relations]")
+            assert keep.count() == 1 and keep.is_checked()  # default ON
+            page.locator("#cheats-grid .cheat-swap-out-grid "
+                         ".slot-pick[data-slot-value=\"Haas\"]").click()
+            page.locator("#cheats-grid .cheat-swap-in-grid "
+                         ".slot-pick[data-slot-value=\"Lotus\"]").click()
+            page.click("[data-cheat-swap-team]")
+            page.locator("#cheats-grid").get_by_text(
+                "Swap: Lotus takes over Haas").wait_for(timeout=10000)
             browser.close()
         assert not errors, errors
     finally:
