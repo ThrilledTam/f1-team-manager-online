@@ -251,50 +251,25 @@ PALETTE = [
 
 _NOTE_TRIGGER = "chmenU"
 
-# v0.8.5: server-scoped room music — the SAME 30-song playlist the
-# client plays (ids/titles/artists/gains must match static/index.html;
-# tests/test_f1.py checks the ids agree). The server holds the shared
-# shuffled queue per room, so every player hears the same song at
-# the same time. A test below pins the list; if a song is added or
-# removed, change both places.
+# v0.9.2 (3): the playlist is Matthew's own 8 songs (his "F1 TMO
+# Playlist") — the old 30-song list is removed entirely. The F1
+# grid theme still plays on the qualifying/race screens
+# (client-side). The SAME list the client plays (ids/titles/
+# artists/gains must match static/index.html; tests/test_f1.py
+# checks they agree). Every video verified embeddable via oEmbed
+# (HTTP 200). Gains: a flat 0.9 for all 8 (builder's call — the
+# old per-song offsets went away with the old playlist). The first
+# six are Matthew's own uploads (thrilledtammini), labelled
+# "ThrilledTam" for the song pop-up (builder's call).
 MUSIC_PLAYLIST = [
-    {"title": "You're The Best", "artist": "Joe Esposito", "id": "jeS3wzOt0fQ", "gain": 1.15},
-    {"title": "Move Your Body", "artist": "Öwnboss & Sevek", "id": "UfiYPq7-M3E", "gain": 0.85},
-    {"title": "Drugs from Amsterdam", "artist": "Mau P", "id": "juuIhW8V1Xw", "gain": 0.85},
-    {"title": "Levitate", "artist": "Maduk", "id": "y8ooi9tBI4I", "gain": 0.9},
-    {"title": "Kings & Queens", "artist": "Maduk", "id": "Fr4QKiyBnwA", "gain": 0.9},
-    {"title": "Eye of the Tiger", "artist": "Survivor", "id": "btPJPFnesV4", "gain": 1.0},
-    {"title": "We Are the Champions", "artist": "Queen", "id": "04854XqcfCY", "gain": 1.05},
-    {"title": "Don't Stop Me Now", "artist": "Queen", "id": "HgzGwKwLmgM", "gain": 1.05},
-    {"title": "Uptown Funk", "artist": "Mark Ronson ft. Bruno Mars", "id": "OPf0YbXqDm0", "gain": 0.9},
-    {"title": "Can't Stop the Feeling!", "artist": "Justin Timberlake", "id": "ru0K8uYEZWw", "gain": 0.9},
-    {"title": "Happy", "artist": "Pharrell Williams", "id": "ZbZSe6N_BXs", "gain": 0.95},
-    {"title": "Shut Up and Dance", "artist": "WALK THE MOON", "id": "6JCLY0Rlx6Q", "gain": 0.9},
-    {"title": "September", "artist": "Earth, Wind & Fire", "id": "Gs069dndIYk", "gain": 1.05},
-    {"title": "Lose Yourself", "artist": "Eminem", "id": "7YuAzR2XVAM", "gain": 1.0},
-    {"title": "Stronger", "artist": "Kanye West", "id": "PsO6ZnUZI0g", "gain": 0.9},
-    # v0.9.0 (10): the playlist doubles to 30 — 15 pop-rock /
-    # soft-rock songs, one per artist, none reused from the first 15.
-    # Every video was checked via oEmbed (HTTP 200) and starts the
-    # song immediately (no story/filler intro). Gains follow the
-    # same rule as the first 15: modern loud masters 0.85–0.90,
-    # loud classic-rock masters 0.95–1.00, the quietest/oldest
-    # master (Steppenwolf, 1968) 1.10.
-    {"title": "Don't Stop Believin'", "artist": "Journey", "id": "bsDTb9GECFU", "gain": 1.05},
-    {"title": "Livin' on a Prayer", "artist": "Bon Jovi", "id": "lDK9QqIzhwk", "gain": 1.0},
-    {"title": "Take On Me", "artist": "a-ha", "id": "djV11Xbc914", "gain": 1.0},
-    {"title": "The Final Countdown", "artist": "Europe", "id": "9jK-NcRmVcw", "gain": 0.95},
-    {"title": "Sweet Child O' Mine", "artist": "Guns N' Roses", "id": "1w7OgIMMRc4", "gain": 0.95},
-    {"title": "Mr. Brightside", "artist": "The Killers", "id": "gGdGFtwCNBE", "gain": 0.9},
-    {"title": "Highway to Hell", "artist": "AC/DC", "id": "l482T0yNkeo", "gain": 0.95},
-    {"title": "Jump", "artist": "Van Halen", "id": "SwYN7mTi6HM", "gain": 0.95},
-    {"title": "Summer of '69", "artist": "Bryan Adams", "id": "9f06QZCVUHg", "gain": 1.0},
-    {"title": "All Star", "artist": "Smash Mouth", "id": "L_jWHffIx5E", "gain": 0.9},
-    {"title": "Viva la Vida", "artist": "Coldplay", "id": "dvgZkm1xWPE", "gain": 1.0},
-    {"title": "Counting Stars", "artist": "OneRepublic", "id": "hT_nvWreIhg", "gain": 0.9},
-    {"title": "Believer", "artist": "Imagine Dragons", "id": "7wtfhZwyrcc", "gain": 0.85},
-    {"title": "Born to Be Wild", "artist": "Steppenwolf", "id": "egMWlD3fLJ8", "gain": 1.1},
-    {"title": "Footloose", "artist": "Kenny Loggins", "id": "ltrMfT4Qz5Y", "gain": 1.05},
+    {"title": "Behind My Loud Sound", "artist": "ThrilledTam", "id": "b5CVdgyPzUI", "gain": 0.9},
+    {"title": "Hit Hard Hit Harder", "artist": "ThrilledTam", "id": "HM0Lcs4mOxs", "gain": 0.9},
+    {"title": "Run It Up", "artist": "ThrilledTam", "id": "3F0nbTIs9Qc", "gain": 0.9},
+    {"title": "Channel Me Towards Greatness", "artist": "ThrilledTam", "id": "qq5Su-UnhQw", "gain": 0.9},
+    {"title": "I Rise", "artist": "ThrilledTam", "id": "qdsCxHW6BVc", "gain": 0.9},
+    {"title": "Chasing Daylight", "artist": "ThrilledTam", "id": "XkkO7e12xJA", "gain": 0.9},
+    {"title": "Satisfaction", "artist": "David Guetta vs Benny Benassi", "id": "xBnvLdqUwcg", "gain": 0.9},
+    {"title": "Move Your Body", "artist": "Öwnboss & Sevek", "id": "UfiYPq7-M3E", "gain": 0.9},
 ]
 # v0.8.5: a skip vote stays open this long (seconds) — if not every
 # connected human has voted by then, the vote ends with no skip.
@@ -799,7 +774,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.1"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.2"}
 
 
 @app.get("/api/saves")
