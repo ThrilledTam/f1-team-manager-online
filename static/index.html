@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>F1 Team Manager Online — v0.9.1</title>
+<title>F1 Team Manager Online — v0.9.2</title>
 <style>
   * { box-sizing: border-box; }
   html, body { overflow-x: hidden; }
@@ -37,6 +37,24 @@
      fits on screen. */
   .team-colours { display:grid; grid-template-columns:repeat(5, 32px); gap:4px; margin:6px 0; }
   .team-colours .swatch { width:32px; height:32px; margin:0; }
+  /* v0.9.2 (1): team pickers — a 4-column grid of colour slots:
+     the team's colour as the background, its name on top in black
+     or white (by luminance — see slotTextColour), like the
+     custom-team colour swatches above. Replaces the native
+     <select> dropdowns, whose options cannot be coloured. Columns
+     are 1fr so the grid always fits the panel (no horizontal
+     scrolling); long names wrap inside their slot. The selected
+     slot gets a white border + blue inset ring; a disabled slot
+     is dimmed. */
+  .team-slot-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin:6px 0; }
+  .team-slot { border:2px solid transparent; border-radius:8px; padding:6px 4px; text-align:center; min-height:44px; overflow-wrap:anywhere; }
+  .team-slot .slot-name { font-weight:700; font-size:14px; display:block; }
+  .team-slot .slot-note { display:block; font-size:11px; opacity:.85; margin-top:2px; }
+  .team-slot button.slot-pick { background:transparent; color:inherit; width:100%; min-height:44px; padding:0; margin:0; font-size:14px; border-radius:6px; }
+  .team-slot button.slot-pick:disabled { opacity:1; }
+  .team-slot.sel { border-color:#fff; box-shadow:inset 0 0 0 2px #1f6feb; }
+  .team-slot.off { opacity:.45; }
+  .team-slot button.secondary, .team-slot button:disabled:not(.slot-pick) { font-size:12px; padding:4px 8px; min-height:32px; margin-top:4px; }
   table { border-collapse: collapse; width:100%; font-size:14px; }
   th, td { text-align:left; padding:6px 8px; border-bottom:1px solid #21262d; }
   th { color:#8b949e; }
@@ -229,7 +247,7 @@
 
 <!-- ================= HOME ================= -->
 <div id="screen-home">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.1 beta</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.2 beta</span></h1>
   <p class="note">A clean online rebuild of the PyCharm F1 team-manager game. Create a room,
   pick a team, manage it through the season — and race your friends at the same time.</p>
   <div class="card">
@@ -318,7 +336,7 @@
     <div id="career-ready" class="hidden">
       <p id="career-summary"></p>
       <h3>Pick your team</h3>
-      <div id="team-list"></div>
+      <div id="team-list" class="team-slot-grid"></div>
       <div id="custom-team" class="hidden">
         <h3>Create a custom team</h3>
         <p class="note">Only for new careers. Pick 2 drivers from the free-agent / F2 pool.
@@ -330,7 +348,7 @@
           </select>
         </label>
         <div id="custom-stored-row">
-          <select id="custom-stored"></select>
+          <div id="custom-stored"></div>
         </div>
         <div id="custom-name-row" class="hidden">
           <input id="custom-name" placeholder="Team name" maxlength="30">
@@ -360,7 +378,7 @@
   <p class="note">This career is already running. Take over an AI team — or a team whose manager has been away for over a minute — and jump straight in.</p>
   <div class="card">
     <h3>Teams</h3>
-    <div id="picker-team-list"></div>
+    <div id="picker-team-list" class="team-slot-grid"></div>
   </div>
   <div class="card hidden" id="wb-join-form">
     <h3>Or join the grid with a new team (winter break)</h3>
@@ -372,7 +390,7 @@
       </select>
     </label>
     <div id="wb-join-stored-row">
-      <select id="wb-join-stored"></select>
+      <div id="wb-join-stored"></div>
     </div>
     <div id="wb-join-name-row" class="hidden">
       <input id="wb-join-name" placeholder="Team name" maxlength="30">
@@ -580,7 +598,7 @@
 
 <!-- ================= MENU (v0.7.4) ================= -->
 <div id="screen-cheats" class="hidden">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.1 beta</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.2 beta</span></h1>
   <p><button id="btn-cheats-back" class="secondary">← Back</button></p>
   <p><label><input type="checkbox" id="cheat-custom-retirements"> Custom Driver Retirements</label> <span class="note">When ON, only drivers you toggle retire at season end — normal retirements are off. Turning it OFF clears every driver toggle.</span></p>
   <p><label><input type="checkbox" id="cheat-custom-team-retirements"> Custom Team Retirements</label> <span class="note">When ON, no team leaves the sport by itself — automatic team leaving is off and only cheats force-leave applies. Players can still choose to leave in the winter break.</span></p>
@@ -613,6 +631,12 @@ const PALETTE = ["#e74c3c","#e67e22","#f1c40f","#2ecc71","#1abc9c","#3498db","#9
 // (customTeamColour), not the player's home colour (myColour).
 const TEAM_COLOURS = ["#e67e22","#f39c12","#9b59b6","#fd79a8","#8B4513","#2D3436","#7CB342","#C3B091","#AD1457","#827717","#00B8A9","#A29BFE","#FAB1A0","#FFEAA7","#6C5CE7"];
 let customTeamColour = TEAM_COLOURS[0];
+/* v0.9.2 (1): the stored-team slot-grid picks (lobby custom-team
+   form + winter-break join form) and the cheats force join/leave
+   picks — kept in module vars so a re-render keeps the player's
+   choice (the slot grids replace the old <select> values). */
+let customStoredPick = null, wbJoinStoredPick = null;
+let cheatJoinPick = null, cheatLeavePick = null;
 let ws = null, myId = null, myCode = null, myColour = PALETTE[0], room = null, myTeam = null;
 let chartDefault = true, lastRound = null, lastPhase = null, viewingGP = null, viewingSeason = null, seasonDetail = null;
 /* v0.3: a Driver Market signing is a two-step flow — tap a seat, then
@@ -1240,6 +1264,57 @@ function teamNameHtml(team){
   }
   return out;
 }
+/* v0.9.2 (1): team pickers as 4-column colour-slot grids — each
+   slot's background is the team's colour, its name on top in black
+   or white (like the custom-team colour swatches). Every list
+   where the player PICKS a team uses these (lobby team pick,
+   stored-team pickers, cheats force join/leave, propose targets,
+   donate targets); display-only lists (standings, history,
+   results) keep their coloured names. The text colour follows the
+   WCAG contrast crossover: black text wins once the background's
+   relative luminance passes ~0.179 (builder's threshold). */
+function slotTextColour(hex){
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if(!m) return "#fff";
+  const n = parseInt(m[1], 16);
+  const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return L > 0.179 ? "#000" : "#fff";
+}
+/* One picker slot. item: {value, name, colour, note (pre-escaped
+   HTML), selected, disabled, title, extra (extra data attrs)}. */
+function teamSlotHtml(item){
+  const bg = item.colour || "#30363d";
+  const fg = slotTextColour(bg);
+  const inner = `<span class="slot-name">${esc(item.name)}</span>` +
+    (item.note ? `<span class="slot-note">${item.note}</span>` : "");
+  return `<div class="team-slot${item.selected ? " sel" : ""}${item.disabled ? " off" : ""}" data-value="${esc(item.value)}"${item.title ? ` title="${item.title}"` : ""}${item.extra || ""} style="background:${bg}; color:${fg}">` +
+    `<button type="button" class="slot-pick" data-slot-value="${esc(item.value)}"${item.disabled ? " disabled" : ""}>${inner}</button></div>`;
+}
+function teamSlotGridHtml(items, gridClass){
+  return `<div class="team-slot-grid${gridClass ? " " + gridClass : ""}">` + items.map(teamSlotHtml).join("") + `</div>`;
+}
+function slotGridValue(gridEl){
+  const s = gridEl ? gridEl.querySelector(".team-slot.sel") : null;
+  return s ? s.dataset.value : null;
+}
+function wireSlotGrid(gridEl, onPick){
+  if(!gridEl) return;
+  gridEl.querySelectorAll(".slot-pick").forEach(b => b.onclick = () => {
+    gridEl.querySelectorAll(".team-slot").forEach(s =>
+      s.classList.toggle("sel", s.dataset.value === b.dataset.slotValue));
+    if(onPick) onPick(b.dataset.slotValue);
+  });
+}
+/* Slot items for the stored-team pickers (lobby + winter-break
+   join): the stored team's colour and its title count. */
+function storedSlotItems(stored, pick){
+  return (stored || []).map(s => ({
+    value: s.name, name: s.name, colour: s.colour,
+    note: s.c_wins ? `${s.c_wins} title${s.c_wins > 1 ? "s" : ""}` : "",
+    selected: s.name === pick,
+  }));
+}
 /* v0.8.1: style driver surnames and team names inside a plain-text
    feed line (media rumours, transfers) — surnames bold, uppercased,
    in the driver's team colour (last team if they have none); team
@@ -1667,39 +1742,21 @@ function seasonFinalGaps(detail){
    the playlist) so a dead video can never fail silently again. */
 const F1_THEME = { title: "Formula 1 Theme", artist: "Brian Tyler", id: "52khlKOl1do", fallbackId: "U4AfqxGJl00", gain: 1.035 };
 const MUSIC_PLAYLIST = [
-  { title: "You're The Best", artist: "Joe Esposito", id: "jeS3wzOt0fQ", gain: 1.15 },
-  { title: "Move Your Body", artist: "Öwnboss & Sevek", id: "UfiYPq7-M3E", gain: 0.85 },
-  { title: "Drugs from Amsterdam", artist: "Mau P", id: "juuIhW8V1Xw", gain: 0.85 },
-  { title: "Levitate", artist: "Maduk", id: "y8ooi9tBI4I", gain: 0.9 },
-  { title: "Kings & Queens", artist: "Maduk", id: "Fr4QKiyBnwA", gain: 0.9 },
-  { title: "Eye of the Tiger", artist: "Survivor", id: "btPJPFnesV4", gain: 1.0 },
-  { title: "We Are the Champions", artist: "Queen", id: "04854XqcfCY", gain: 1.05 },
-  { title: "Don't Stop Me Now", artist: "Queen", id: "HgzGwKwLmgM", gain: 1.05 },
-  { title: "Uptown Funk", artist: "Mark Ronson ft. Bruno Mars", id: "OPf0YbXqDm0", gain: 0.9 },
-  { title: "Can't Stop the Feeling!", artist: "Justin Timberlake", id: "ru0K8uYEZWw", gain: 0.9 },
-  { title: "Happy", artist: "Pharrell Williams", id: "ZbZSe6N_BXs", gain: 0.95 },
-  { title: "Shut Up and Dance", artist: "WALK THE MOON", id: "6JCLY0Rlx6Q", gain: 0.9 },
-  { title: "September", artist: "Earth, Wind & Fire", id: "Gs069dndIYk", gain: 1.05 },
-  { title: "Lose Yourself", artist: "Eminem", id: "7YuAzR2XVAM", gain: 1.0 },
-  { title: "Stronger", artist: "Kanye West", id: "PsO6ZnUZI0g", gain: 0.9 },
-  // v0.9.0 (10): 15 more pop-rock / soft-rock songs (30 total) —
-  // same list as the server MUSIC_PLAYLIST (ids/gains must match;
-  // a test checks it). Every video starts the song immediately.
-  { title: "Don't Stop Believin'", artist: "Journey", id: "bsDTb9GECFU", gain: 1.05 },
-  { title: "Livin' on a Prayer", artist: "Bon Jovi", id: "lDK9QqIzhwk", gain: 1.0 },
-  { title: "Take On Me", artist: "a-ha", id: "djV11Xbc914", gain: 1.0 },
-  { title: "The Final Countdown", artist: "Europe", id: "9jK-NcRmVcw", gain: 0.95 },
-  { title: "Sweet Child O' Mine", artist: "Guns N' Roses", id: "1w7OgIMMRc4", gain: 0.95 },
-  { title: "Mr. Brightside", artist: "The Killers", id: "gGdGFtwCNBE", gain: 0.9 },
-  { title: "Highway to Hell", artist: "AC/DC", id: "l482T0yNkeo", gain: 0.95 },
-  { title: "Jump", artist: "Van Halen", id: "SwYN7mTi6HM", gain: 0.95 },
-  { title: "Summer of '69", artist: "Bryan Adams", id: "9f06QZCVUHg", gain: 1.0 },
-  { title: "All Star", artist: "Smash Mouth", id: "L_jWHffIx5E", gain: 0.9 },
-  { title: "Viva la Vida", artist: "Coldplay", id: "dvgZkm1xWPE", gain: 1.0 },
-  { title: "Counting Stars", artist: "OneRepublic", id: "hT_nvWreIhg", gain: 0.9 },
-  { title: "Believer", artist: "Imagine Dragons", id: "7wtfhZwyrcc", gain: 0.85 },
-  { title: "Born to Be Wild", artist: "Steppenwolf", id: "egMWlD3fLJ8", gain: 1.1 },
-  { title: "Footloose", artist: "Kenny Loggins", id: "ltrMfT4Qz5Y", gain: 1.05 },
+  // v0.9.2 (3): the playlist is Matthew's own 8 songs (his "F1 TMO
+  // Playlist") — the old 30-song list is removed entirely. Same
+  // list as the server MUSIC_PLAYLIST (ids/titles/artists/gains
+  // must match; a test checks it). Every video verified embeddable
+  // via oEmbed (HTTP 200). Gains: a flat 0.9 for all 8 (builder's
+  // call). The first six are Matthew's own uploads
+  // (thrilledtammini), labelled "ThrilledTam" for the song pop-up.
+  { title: "Behind My Loud Sound", artist: "ThrilledTam", id: "b5CVdgyPzUI", gain: 0.9 },
+  { title: "Hit Hard Hit Harder", artist: "ThrilledTam", id: "HM0Lcs4mOxs", gain: 0.9 },
+  { title: "Run It Up", artist: "ThrilledTam", id: "3F0nbTIs9Qc", gain: 0.9 },
+  { title: "Channel Me Towards Greatness", artist: "ThrilledTam", id: "qq5Su-UnhQw", gain: 0.9 },
+  { title: "I Rise", artist: "ThrilledTam", id: "qdsCxHW6BVc", gain: 0.9 },
+  { title: "Chasing Daylight", artist: "ThrilledTam", id: "XkkO7e12xJA", gain: 0.9 },
+  { title: "Satisfaction", artist: "David Guetta vs Benny Benassi", id: "xBnvLdqUwcg", gain: 0.9 },
+  { title: "Move Your Body", artist: "Öwnboss & Sevek", id: "UfiYPq7-M3E", gain: 0.9 },
 ];
 const MUSIC_VOLUME_KEY = "f1-music-volume";
 const MUSIC_DEFAULT_VOLUME = 50;
@@ -2016,7 +2073,8 @@ window.F1UI = { driverNameHtml, teamNameHtml, classificationTable, splitName, st
   historicTeamColour, raceGapsAfter, seasonFinalGaps, syncDashBg, dashBgAlpha: DASH_BG_ALPHA,
   setMusicVolume, musicVolume, showSongPopup, hideSongPopup, syncCelebration, celebrationSignature, celebrationHtml,
   musicSyncRoom, musicSyncScreen, renderSkipVote, songPopupEnabled, setSongPopupEnabled,
-  teamColours: TEAM_COLOURS, teamColourPicker };
+  teamColours: TEAM_COLOURS, teamColourPicker,
+  slotTextColour, teamSlotGridHtml, slotGridValue };
 
 function colourPicker(elId, current, onPick){
   const el = $(elId); el.innerHTML = "";
@@ -2315,42 +2373,51 @@ function renderLobby(){
   }
 }
 
-/* v0.6.2: one team row for both pickers (lobby + mid-career).
-   State comes from the room: no owner → AI, takeable now; owner
-   connected → taken; owner disconnected → takeable once the grace
+/* v0.6.2: one team slot for both pickers (lobby + mid-career).
+   v0.9.2 (1): the slot's background is the team's colour, its
+   name on top in black or white; the drivers and the state sit
+   under the name. State comes from the room: no owner → AI,
+   takeable now (the whole slot is the button); owner connected →
+   taken (dimmed); owner disconnected → takeable once the grace
    period (room.takeover_grace_seconds) has passed, with a live
    "available in Xs" countdown. An owner with no player record is
-   treated as takeable (the team must never be stranded). */
+   treated as takeable (the team must never be stranded). Your own
+   team gets the selected ring. */
 function teamRowHtml(t, myT){
+  const fg = slotTextColour(t.colour);
   const d1 = driverById(t.driver1_id), d2 = driverById(t.driver2_id);
-  const drivers = `${d1 ? driverNameHtml(d1.name, t.colour, d1.cha, false) : "?"} / ${d2 ? driverNameHtml(d2.name, t.colour, d2.cha, false) : "?"}`;
-  const mine = t.owner_player_id === myId ? " 👈 yours" : "";
-  const dot = `<span class="colour-dot" style="background:${t.colour}"></span>`;
-  const name = `<b>${teamNameHtml(t)}</b>`;
-  if(!t.owner_player_id){
-    const btn = !myT ? ` <button data-team="${t.id}">Take this team</button>` : "";
-    return `<div class="bar-row">${dot}${name}<span class="note">${drivers}${mine}</span>${btn}</div>`;
-  }
+  // Driver surnames in the SLOT's text colour — the team colour is
+  // the background here, so it would vanish as text.
+  const drivers = `${d1 ? driverNameHtml(d1.name, fg, d1.cha, false) : "?"} / ${d2 ? driverNameHtml(d2.name, fg, d2.cha, false) : "?"}`;
+  const sup = t.supplier_name ? ` · ${esc(t.supplier_name)} ${t.sup_stage === 2 ? "junior" : "customer"}` : "";
+  const name = `<b class="slot-name">${esc(t.name)}</b>`;
+  const open = cls => `<div class="team-slot${cls || ""}" style="background:${t.colour}; color:${fg}">`;
+  const takeable = stateNote => {
+    const body = `${name}<span class="slot-note">${drivers}${sup}${stateNote}</span>`;
+    return !myT
+      ? open() + `<button type="button" class="slot-pick" data-team="${t.id}">${body}</button></div>`
+      : open() + body + `</div>`;
+  };
+  if(!t.owner_player_id) return takeable("");
   if(t.owner_player_id === myId){
     // v0.6.6: leave the team you picked (lobby only — before the
     // career starts) so you can pick a different one, instead of
     // remaking the room. Once the career has started the button is
     // gone — the mid-career picker covers takeovers.
-    const leave = !room.started ? ` <button class="secondary" data-leave-team>Leave team</button>` : "";
-    return `<div class="bar-row">${dot}${name}<span class="note">${drivers}${mine}</span>${leave}</div>`;
+    const leave = !room.started ? `<button class="secondary" data-leave-team>Leave team</button>` : "";
+    return open(" sel") + `${name}<span class="slot-note">${drivers}${sup} 👈 yours</span>${leave}</div>`;
   }
   const owner = room.players.find(p => p.player_id === t.owner_player_id);
   if(owner && owner.connected){
-    return `<div class="bar-row">${dot}${name}<span class="note">${drivers} — taken by ${esc(owner.nickname)}${mine}</span></div>`;
+    return open(" off") + `${name}<span class="slot-note">${drivers}${sup} — taken by ${esc(owner.nickname)}</span></div>`;
   }
   const grace = room.takeover_grace_seconds || 60;
   const until = (owner && owner.disconnected_at ? owner.disconnected_at : 0) + grace;
   const left = Math.ceil(until - Date.now() / 1000);
   if(left > 0){
-    return `<div class="bar-row">${dot}${name}<span class="note">${drivers}<span class="picker-grace" data-until="${until}"> — away, available in ${left}s</span>${mine}</span> <button disabled>Available in ${left}s</button></div>`;
+    return open(" off") + `${name}<span class="slot-note">${drivers}${sup}<span class="picker-grace" data-until="${until}"> — away, available in ${left}s</span></span><button disabled>Available in ${left}s</button></div>`;
   }
-  const btn = !myT ? ` <button data-team="${t.id}">Take this team</button>` : "";
-  return `<div class="bar-row">${dot}${name}<span class="note">${drivers} — away, available now${mine}</span>${btn}</div>`;
+  return takeable(" — away, available now");
 }
 
 function wireTeamButtons(){
@@ -2377,8 +2444,10 @@ function renderPicker(){
     $("wb-join-d1").innerHTML = opts; $("wb-join-d2").innerHTML = opts;
     $("wb-join-d2").selectedIndex = Math.min(1, pool.length - 1);
     const stored = (c.stored_teams || []);
-    $("wb-join-stored").innerHTML = stored.map(s =>
-      `<option value="${esc(s.name)}">${esc(s.name)}${s.c_wins ? ` — ${s.c_wins} title${s.c_wins > 1 ? "s" : ""}` : ""}</option>`).join("");
+    if(!stored.some(s => s.name === wbJoinStoredPick))
+      wbJoinStoredPick = stored.length ? stored[0].name : null;
+    $("wb-join-stored").innerHTML = teamSlotGridHtml(storedSlotItems(stored, wbJoinStoredPick));
+    wireSlotGrid($("wb-join-stored").firstElementChild, v => wbJoinStoredPick = v);
     teamColourPicker("wb-join-colours", customTeamColour, c => customTeamColour = c);
     const syncWbJoinMode = () => {
       const storedMode = $("wb-join-mode").value === "stored";
@@ -2389,7 +2458,8 @@ function renderPicker(){
     syncWbJoinMode();
     $("btn-wb-join").onclick = () => {
       if($("wb-join-mode").value === "stored"){
-        send({type:"create_stored_team", stored_name: $("wb-join-stored").value,
+        if(!wbJoinStoredPick){ showErr("picker-err", "Pick a stored team first."); return; }
+        send({type:"create_stored_team", stored_name: wbJoinStoredPick,
               driver1_id: $("wb-join-d1").value, driver2_id: $("wb-join-d2").value});
       } else {
         send({type:"create_custom_team", name: $("wb-join-name").value.trim(), colour: customTeamColour,
@@ -2412,12 +2482,15 @@ function renderTeamList(){
     $("custom-d1").innerHTML = opts; $("custom-d2").innerHTML = opts;
     $("custom-d2").selectedIndex = Math.min(1, pool.length - 1);
     // v0.9.0 (5): the stored-team picker — the stored teams the
-    // public state carries (name + titles). The mode select switches
-    // between a stored team (no custom name/colour) and a fully
-    // custom team (name input + the 15-colour picker).
+    // public state carries (name + colour + titles). The mode
+    // select switches between a stored team (no custom name/
+    // colour) and a fully custom team (name input + the 15-colour
+    // picker). v0.9.2 (1): the stored teams are colour slots.
     const stored = (c.stored_teams || []);
-    $("custom-stored").innerHTML = stored.map(s =>
-      `<option value="${esc(s.name)}">${esc(s.name)}${s.c_wins ? ` — ${s.c_wins} title${s.c_wins > 1 ? "s" : ""}` : ""}</option>`).join("");
+    if(!stored.some(s => s.name === customStoredPick))
+      customStoredPick = stored.length ? stored[0].name : null;
+    $("custom-stored").innerHTML = teamSlotGridHtml(storedSlotItems(stored, customStoredPick));
+    wireSlotGrid($("custom-stored").firstElementChild, v => customStoredPick = v);
     const syncCustomMode = () => {
       const storedMode = $("custom-mode").value === "stored";
       $("custom-stored-row").classList.toggle("hidden", !storedMode);
@@ -2725,27 +2798,29 @@ function renderMyTeam(){
   if(t.finances){
     const f = t.finances;
     // v0.9.0 (3): the Finances tab is a TABLE now — net per race
-    // BIG and bold at the top, then the post-season injection
-    // (EPSCI), the per-race gains and the per-race losses as rows,
-    // so the numbers add up to the net. The losses come from the
-    // server's gains/losses payload (only the charges that actually
-    // apply this race are listed — a $0 row is noise). The debt
-    // interest (v0.9.0 item 18) and the manager assistant cost
-    // (item 1) are loss rows when they apply. Driver names follow
-    // the bold, uppercase, coloured surname rule (driverNameHtml
-    // with my team's colour); team names use teamNameHtml.
+    // BIG and bold at the top, then the per-race gains and the
+    // per-race losses as rows, so the numbers add up to the net.
+    // The losses come from the server's gains/losses payload (only
+    // the charges that actually apply this race are listed — a $0
+    // row is noise). The debt interest (v0.9.0 item 18) and the
+    // manager assistant cost (item 1) are loss rows when they
+    // apply. Driver names follow the bold, uppercase, coloured
+    // surname rule (driverNameHtml with my team's colour); team
+    // names use teamNameHtml. v0.9.2 (2): the post-season
+    // injection (EPSCI) is a YEARLY item, so it sits on its own
+    // line ABOVE the table — the table holds only per-race items.
     const myColour = t.colour || null;
     const netSign = (f.net_per_race !== undefined && f.net_per_race !== null)
       ? (f.net_per_race >= 0 ? "+" : "−") : "";
     const netLine = (f.net_per_race !== undefined && f.net_per_race !== null)
       ? `<p style="font-size:1.5em; margin:8px 0"><b>Net per race: ${netSign}${money(Math.abs(f.net_per_race))}</b></p>`
       : "";
+    const epsciLine = `<p>Post-season injection (EPSCI, yearly): <b>+${money(f.epsci)}</b></p>`;
     const gainRows = (f.gains || []).map(g =>
       `<tr><td>${esc(g.label)}</td><td style="text-align:right">+${money(g.amount)}</td></tr>`).join("");
     const lossRows = (f.losses || []).map(l =>
       `<tr><td>${esc(l.label)}</td><td style="text-align:right">−${money(l.amount)}</td></tr>`).join("");
     const tableRows =
-      `<tr><td>Post-season injection (EPSCI, yearly)</td><td style="text-align:right">+${money(f.epsci)}</td></tr>` +
       gainRows + lossRows +
       ((f.net_per_race !== undefined && f.net_per_race !== null)
         ? `<tr><td><b>Net per race</b></td><td style="text-align:right"><b>${netSign}${money(Math.abs(f.net_per_race))}</b></td></tr>` : "");
@@ -2778,6 +2853,7 @@ function renderMyTeam(){
       : "";
     $("finances-box").innerHTML = `<p>Funds: <b>${money(f.money)}</b> · Constructor position: ${f.constructor_pos}</p>
       ${netLine}
+      ${epsciLine}
       ${table}
       ${shareOutLine}
       ${shareInLine}
@@ -3101,27 +3177,39 @@ function renderCheats(){
   // past a bound is dropped (the server says so in the Media). The
   // queued items are listed so the player sees what is pending.
   const grid = d.grid || {};
-  const storedOpts = (grid.stored || []).map(s =>
-    `<option value="${esc(s.name)}">${esc(s.name)}${s.c_wins ? ` — ${s.c_wins} title${s.c_wins > 1 ? "s" : ""}` : ""}</option>`).join("");
-  const gridOpts = (d.teams || []).map(t =>
-    `<option value="${esc(t.name)}">${esc(t.name)}</option>`).join("");
   const queued = (grid.queued || []).map(q =>
     `${q.kind === "join" ? "Join" : "Leave"}: ${esc(q.ref)}`).join(" · ");
+  // v0.9.2 (1): the force join/leave team pickers are colour-slot
+  // grids (stored teams to join, grid teams to leave); the picks
+  // live in module vars so a menu re-render keeps them.
+  const storedList = grid.stored || [];
+  if(!storedList.some(s => s.name === cheatJoinPick))
+    cheatJoinPick = storedList.length ? storedList[0].name : null;
+  const gridTeams = d.teams || [];
+  if(!gridTeams.some(t => t.name === cheatLeavePick))
+    cheatLeavePick = gridTeams.length ? gridTeams[0].name : null;
   $("cheats-grid").innerHTML =
-    `<p class="note">Grid: ${grid.team_count || (d.teams || []).length} teams (8–12). ` +
+    `<p class="note">Grid: ${grid.team_count || gridTeams.length} teams (8–12). ` +
     `A forced join/leave applies at the next winter break — or now, if you are in one.</p>` +
     (queued ? `<p>Queued: <b>${queued}</b></p>` : "") +
-    `<p><select id="cheat-join-team">${storedOpts}</select> <button data-cheat-force-join>Force join</button></p>` +
-    `<p><select id="cheat-leave-team">${gridOpts}</select> <button data-cheat-force-leave>Force leave</button></p>`;
+    `<p><b>Force a stored team to join:</b></p>` +
+    teamSlotGridHtml(storedSlotItems(storedList, cheatJoinPick), "cheat-join-grid") +
+    `<p><button data-cheat-force-join>Force join</button></p>` +
+    `<p><b>Force a grid team to leave:</b></p>` +
+    teamSlotGridHtml(gridTeams.map(t => ({
+      value: t.name, name: t.name, colour: t.colour,
+      selected: t.name === cheatLeavePick,
+    })), "cheat-leave-grid") +
+    `<p><button data-cheat-force-leave>Force leave</button></p>`;
+  wireSlotGrid(document.querySelector("#cheats-grid .cheat-join-grid"), v => cheatJoinPick = v);
+  wireSlotGrid(document.querySelector("#cheats-grid .cheat-leave-grid"), v => cheatLeavePick = v);
   const fj = document.querySelector("[data-cheat-force-join]");
   if(fj) fj.onclick = () => {
-    const sel = $("cheat-join-team");
-    if(sel && sel.value) send({type:"cheat_force_join", team_name: sel.value});
+    if(cheatJoinPick) send({type:"cheat_force_join", team_name: cheatJoinPick});
   };
   const fl = document.querySelector("[data-cheat-force-leave]");
   if(fl) fl.onclick = () => {
-    const sel = $("cheat-leave-team");
-    if(sel && sel.value) send({type:"cheat_force_leave", team_name: sel.value});
+    if(cheatLeavePick) send({type:"cheat_force_leave", team_name: cheatLeavePick});
   };
   // The adjust pop-ups are overlay panels — keep them in sync with
   // the menu data (renderTabs does this for the dashboard; the menu
@@ -3218,10 +3306,14 @@ function renderRelationsTab(box){
   // supplier (parent) — the parent appears as a target alongside the
   // teams this team supplies, with the same any-amount / no-fee rules.
   html += `<h3>Donate</h3>`;
-  const donateTargets = supplied.map(x => ({id: x.id, label: esc(x.name)}));
-  if(supplier) donateTargets.push({id: supplier.id, label: `${esc(supplier.name)} (your supplier)`});
+  const donateTargets = supplied.map(x => ({id: x.id, name: x.name, colour: x.colour, note: ""}));
+  if(supplier) donateTargets.push({id: supplier.id, name: supplier.name, colour: supplier.colour, note: "(your supplier)"});
   if(donateTargets.length){
-    html += `<p class="note">Donate to a team you supply — or to your supplier — any amount, any time, no fee. It comes straight out of your bank.</p><select class="rel-donate-team">${donateTargets.map(x => `<option value="${x.id}">${x.label}</option>`).join("")}</select> <input class="rel-donate-amount" type="number" min="0.1" step="0.1" value="1.0" style="width:90px"> $M <button data-rel-donate>Donate</button>`;
+    html += `<p class="note">Donate to a team you supply — or to your supplier — any amount, any time, no fee. It comes straight out of your bank.</p>` +
+      teamSlotGridHtml(donateTargets.map((x, i) => ({
+        value: x.id, name: x.name, colour: x.colour, note: x.note, selected: i === 0,
+      })), "rel-donate-team") +
+      `<input class="rel-donate-amount" type="number" min="0.1" step="0.1" value="1.0" style="width:90px"> $M <button data-rel-donate>Donate</button>`;
   } else {
     html += `<p class="note">Donations go to teams you supply (or to your supplier) — propose a relation in the winter break to start one.</p>`;
   }
@@ -3253,19 +3345,23 @@ function renderRelationsTab(box){
       // to in EITHER role — it can only break its contract — so
       // supplied targets are disabled for both roles (the server
       // rejects it too, and re-checks on accept).
-      const teamOptions = others.map(x => {
+      const teamSlots = others.map((x, i) => {
         const s = suppliesAny(x.id);
         const supplied = (x.sup_stage || 0) > 0;
         // v0.9.1 (8): MY OWN customer is labelled as such — it can
         // be proposed a junior upgrade (once its contract has run
         // out), unlike any other supplied team.
         const myCustomer = x.supplier_id === myTeamId;
-        const note = s ? " — already supplies teams" : supplied ? (myCustomer ? " — your customer" : " — already has a supplier") : "";
+        const note = s ? "already supplies teams" : supplied ? (myCustomer ? "your customer" : "already has a supplier") : "";
         const title = s ? `${esc(x.name)} already supplies other teams — it can't become a customer or junior team`
           : supplied ? (myCustomer ? `${esc(x.name)} is your customer — propose a junior upgrade once its contract has run out` : `${esc(x.name)} already has a supplier — it can't be proposed to, it can only break its contract`) : "";
-        return `<option value="${x.id}" data-supplies="${s ? 1 : 0}" data-supplied="${supplied ? 1 : 0}" data-supplier-id="${x.supplier_id || ""}"${title ? ` title="${title}"` : ""}>${esc(x.name)}${note}</option>`;
-      }).join("");
-      html += `<p class="note">Propose a deal — the other team must accept. Nothing → Customer → Junior, one step at a time; a team has one supplier, and a supplier has at most one junior team. A customer can only become a junior team once its contract has run out. A team that already supplies other teams can't become a customer or junior — and if your team supplies others, it can't be supplied itself. Pick 1–4 contract years.</p><select class="rel-propose-team">${teamOptions}</select> <select class="rel-propose-kind"><option value="customer">Customer</option><option value="junior">Junior</option></select> <select class="rel-propose-role"><option value="me">I supply them</option><option value="them"${mySupplies ? ` disabled title="Your team already supplies other teams — it can't be supplied itself"` : ""}>They supply me${mySupplies ? " — your team already supplies others" : ""}</option></select> <select class="rel-propose-years"><option>1</option><option selected>2</option><option>3</option><option>4</option></select> yrs <button data-rel-propose>Propose</button>`;
+        return {
+          value: x.id, name: x.name, colour: x.colour, note, title,
+          selected: i === 0,
+          extra: ` data-supplies="${s ? 1 : 0}" data-supplied="${supplied ? 1 : 0}" data-supplier-id="${x.supplier_id || ""}"`,
+        };
+      });
+      html += `<p class="note">Propose a deal — the other team must accept. Nothing → Customer → Junior, one step at a time; a team has one supplier, and a supplier has at most one junior team. A customer can only become a junior team once its contract has run out. A team that already supplies other teams can't become a customer or junior — and if your team supplies others, it can't be supplied itself. Pick 1–4 contract years.</p>` + teamSlotGridHtml(teamSlots, "rel-propose-team") + ` <select class="rel-propose-kind"><option value="customer">Customer</option><option value="junior">Junior</option></select> <select class="rel-propose-role"><option value="me">I supply them</option><option value="them"${mySupplies ? ` disabled title="Your team already supplies other teams — it can't be supplied itself"` : ""}>They supply me${mySupplies ? " — your team already supplies others" : ""}</option></select> <select class="rel-propose-years"><option>1</option><option selected>2</option><option>3</option><option>4</option></select> yrs <button data-rel-propose>Propose</button>`;
     }
   } else {
     html += `<p class="note">New relations are proposed in the winter break.</p>`;
@@ -3365,13 +3461,14 @@ function renderRelationsTab(box){
       send({type:"propose_relation", target_team_id: other, kind: action});
     }
   });
+  wireSlotGrid(box.querySelector(".rel-donate-team"));
   const donateBtn = box.querySelector("[data-rel-donate]");
   if(donateBtn) donateBtn.onclick = () => {
-    const sel = box.querySelector(".rel-donate-team");
+    const recipient = slotGridValue(box.querySelector(".rel-donate-team"));
     const amt = box.querySelector(".rel-donate-amount");
     const amount = amt ? parseFloat(amt.value) : NaN;
-    if(!sel || !sel.value || !amount || amount <= 0){ showErr("game-err", "Pick a team and an amount over $0M."); return; }
-    send({type:"donate", recipient_team_id: sel.value, amount});
+    if(!recipient || !amount || amount <= 0){ showErr("game-err", "Pick a team and an amount over $0M."); return; }
+    send({type:"donate", recipient_team_id: recipient, amount});
   };
   // v0.7.2: the propose-target disabling depends on the role —
   // with "I supply them" the target would become a customer, so a
@@ -3381,27 +3478,32 @@ function renderRelationsTab(box){
   // target for a JUNIOR upgrade proposal (role "me", kind
   // "junior"), so it is enabled for that combination only.
   const roleSel0 = box.querySelector(".rel-propose-role");
-  const teamSel0 = box.querySelector(".rel-propose-team");
+  const teamGrid0 = box.querySelector(".rel-propose-team");
   const kindSel0 = box.querySelector(".rel-propose-kind");
-  if(roleSel0 && teamSel0){
+  if(teamGrid0) wireSlotGrid(teamGrid0);
+  if(roleSel0 && teamGrid0){
     const syncProposeTargets = () => {
       const asCustomer = roleSel0.value === "me";
       const kind = kindSel0 ? kindSel0.value : "customer";
       let selectedOk = false;
-      teamSel0.querySelectorAll("option").forEach(o => {
+      teamGrid0.querySelectorAll(".team-slot").forEach(s => {
         // v0.7.3: a supplied target is disabled in BOTH roles (it
         // can only break its contract); a target that supplies
         // others is disabled only when it would become a customer.
         // v0.9.1 (8): except MY OWN customer, for a junior upgrade.
-        const myCustomerUpgrade = o.dataset.supplierId === myTeamId
+        const myCustomerUpgrade = s.dataset.supplierId === myTeamId
           && asCustomer && kind === "junior";
-        o.disabled = (o.dataset.supplied === "1" && !myCustomerUpgrade)
-          || (o.dataset.supplies === "1" && asCustomer);
-        if(!o.disabled && o.selected) selectedOk = true;
+        const dis = (s.dataset.supplied === "1" && !myCustomerUpgrade)
+          || (s.dataset.supplies === "1" && asCustomer);
+        s.classList.toggle("off", dis);
+        const btn = s.querySelector(".slot-pick");
+        if(btn) btn.disabled = dis;
+        if(!dis && s.classList.contains("sel")) selectedOk = true;
       });
       if(!selectedOk){
-        const first = teamSel0.querySelector("option:not([disabled])");
-        if(first) first.selected = true;
+        const first = teamGrid0.querySelector(".team-slot:not(.off)");
+        teamGrid0.querySelectorAll(".team-slot").forEach(s =>
+          s.classList.toggle("sel", s === first));
       }
     };
     roleSel0.onchange = syncProposeTargets;
@@ -3410,12 +3512,12 @@ function renderRelationsTab(box){
   }
   const proposeBtn = box.querySelector("[data-rel-propose]");
   if(proposeBtn) proposeBtn.onclick = () => {
-    const teamSel = box.querySelector(".rel-propose-team");
+    const targetId = slotGridValue(box.querySelector(".rel-propose-team"));
     const kindSel = box.querySelector(".rel-propose-kind");
     const roleSel = box.querySelector(".rel-propose-role");
     const yearsSel = box.querySelector(".rel-propose-years");
-    if(!teamSel || !teamSel.value){ showErr("game-err", "Pick a team to propose to."); return; }
-    const target = teamById(teamSel.value);
+    if(!targetId){ showErr("game-err", "Pick a team to propose to."); return; }
+    const target = teamById(targetId);
     // v0.7.2: client-side mirror of the server rule (no supply
     // chains — a team is either a parent or a child). v0.7.3: a
     // supplied team cannot be proposed to in either role.
@@ -3434,7 +3536,7 @@ function renderRelationsTab(box){
       showErr("game-err", `${target.name}'s customer contract still has ${target.relation_years} year${target.relation_years === 1 ? "" : "s"} left — a customer can only become a junior team once its contract has run out.`);
       return;
     }
-    if(roleSel.value === "me" && c.teams.some(y => y.supplier_id === teamSel.value)){
+    if(roleSel.value === "me" && c.teams.some(y => y.supplier_id === targetId)){
       showErr("game-err", `${target ? target.name : "That team"} already supplies other teams — it can't become a customer or junior team.`);
       return;
     }
@@ -3442,8 +3544,8 @@ function renderRelationsTab(box){
       showErr("game-err", "Your team already supplies other teams — it can't be supplied itself.");
       return;
     }
-    send({type:"propose_relation", target_team_id: teamSel.value, kind: kindSel.value,
-          supplier_team_id: roleSel.value === "me" ? myTeamId : teamSel.value,
+    send({type:"propose_relation", target_team_id: targetId, kind: kindSel.value,
+          supplier_team_id: roleSel.value === "me" ? myTeamId : targetId,
           years: yearsSel ? parseInt(yearsSel.value) : 2});
   };
   box.querySelectorAll("[data-rel-respond]").forEach(b => b.onclick = () =>
@@ -3964,7 +4066,8 @@ $("btn-create-custom").onclick = () => {
   // custom team (name + the 15-colour picker). Both need 2 drivers
   // from the free-agent / F2 pool.
   if($("custom-mode").value === "stored"){
-    send({type:"create_stored_team", stored_name: $("custom-stored").value,
+    if(!customStoredPick){ showErr("lobby-err", "Pick a stored team first."); return; }
+    send({type:"create_stored_team", stored_name: customStoredPick,
           driver1_id: $("custom-d1").value, driver2_id: $("custom-d2").value});
   } else {
     send({type:"create_custom_team", name: $("custom-name").value.trim(), colour: customTeamColour,
