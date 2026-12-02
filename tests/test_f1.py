@@ -2552,15 +2552,15 @@ def test_v03_market_compact_no_rep_history_grid():
         proc.terminate()
 
 
-def test_health_reports_v093():
-    """The live version string is v0.9.3 everywhere it is shown."""
+def test_health_reports_v094():
+    """The live version string is v0.9.4 everywhere it is shown."""
     from fastapi.testclient import TestClient
     from server import app
     client = TestClient(app)
-    assert client.get("/api/health").json()["version"] == "v0.9.3"
+    assert client.get("/api/health").json()["version"] == "v0.9.4"
     html = client.get("/").text
-    assert "<title>F1 Team Manager Online — v0.9.3</title>" in html
-    assert "Online · v0.9.3 beta" in html
+    assert "<title>F1 Team Manager Online — v0.9.4</title>" in html
+    assert "Online · v0.9.4 beta" in html
 
 
 # ---------------------------------------------------------------------------
@@ -13932,3 +13932,88 @@ def test_v093_browser_swap_prize_and_history():
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+
+
+# ---------------------------------------------------------------------------
+# v0.9.4: the Custom Team Retirements toggle reached the server (regression)
+# ---------------------------------------------------------------------------
+
+def test_v094_team_retirements_toggle_over_websocket():
+    """Matthew's bug report (2026-12-02): toggling Custom Team
+    Retirements showed "Unknown message: cheat_team_retirements" and
+    never persisted. Root cause: the inner handler existed but the
+    message type was missing from the outer dispatch tuple, so the
+    toggle never reached the game. This test drives the toggle over
+    the real WebSocket dispatch — the path the v0.9.1 unit test (which
+    called the game function directly) never exercised."""
+    from fastapi.testclient import TestClient
+    from server import app
+
+    client = TestClient(app)
+
+    def recv_until(ws, want, limit=60, check=None):
+        for _ in range(limit):
+            m = ws.receive_json()
+            if m.get("type") == want and (check is None or check(m)):
+                return m
+        raise AssertionError(f"never got {want}")
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "create_room", "nickname": "Matthew",
+                      "colour": "#e74c3c"})
+        joined = recv_until(ws, "joined")
+        ws.send_json({"type": "new_career", "name": "Toggle Fix"})
+        state = recv_until(ws, "room_state",
+                           check=lambda m: m["room"]["career"] is not None)
+        team_id = state["room"]["career"]["teams"][0]["id"]
+        ws.send_json({"type": "choose_team", "team_id": team_id})
+        ws.send_json({"type": "start_career"})
+        recv_until(ws, "room_state",
+                   check=lambda m: m["room"]["started"] is True)
+
+        # Toggle ON: must come back as a successful action, not an
+        # "Unknown message" error.
+        ws.send_json({"type": "cheat_team_retirements", "on": True})
+        action = recv_until(
+            ws, "action",
+            check=lambda m: m.get("action") == "cheat_team_retirements")
+        assert action["ok"] is True
+        cheat = recv_until(ws, "cheat_state")
+        assert cheat["cheat"]["custom_team_retirements"] is True
+
+        # Toggle OFF again and confirm it persists both ways.
+        ws.send_json({"type": "cheat_team_retirements", "on": False})
+        action = recv_until(
+            ws, "action",
+            check=lambda m: m.get("action") == "cheat_team_retirements")
+        assert action["ok"] is True
+        cheat = recv_until(ws, "cheat_state")
+        assert cheat["cheat"]["custom_team_retirements"] is False
+
+
+def test_v094_every_handled_cheat_message_is_dispatched():
+    """Static guard for the same bug class: every message type the
+    notes/cheats block handles (its inner `mtype ==` chain) must also
+    appear in the outer `mtype in (...)` dispatch tuple that routes
+    messages into the block — otherwise the server answers
+    "Unknown message" and the handler is dead code."""
+    import re
+    from pathlib import Path
+
+    src = Path("server.py").read_text()
+    outer = re.search(
+        r'elif mtype in \(("save_note".*?)\)\s*:', src, re.S)
+    assert outer, "notes/cheats dispatch tuple not found"
+    dispatched = set(re.findall(r'"([a-z_]+)"', outer.group(1)))
+
+    block_start = outer.end()
+    block_end = src.index('elif mtype == "start_next_season"', block_start)
+    block = src[block_start:block_end]
+    handled = set(re.findall(r'mtype == "([a-z_]+)"', block))
+    handled |= set(re.findall(r'mtype in \(("cheat_force_join"[^)]*)\)', block)
+                   and re.findall(r'"([a-z_]+)"',
+                                  re.search(r'mtype in \(("cheat_force_join"[^)]*)\)',
+                                            block).group(1)))
+
+    missing = handled - dispatched
+    assert not missing, f"handled but never dispatched: {sorted(missing)}"
