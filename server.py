@@ -778,7 +778,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.3"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.4"}
 
 
 @app.get("/api/saves")
@@ -1549,7 +1549,8 @@ async def ws_endpoint(ws: WebSocket):
 
             elif mtype in ("save_note", "delete_note", "cheat_state",
                            "cheat_adjust", "cheat_driver",
-                           "cheat_retirements", "cheat_retire_toggle",
+                           "cheat_retirements", "cheat_team_retirements",
+                           "cheat_retire_toggle",
                            "cheat_force_join", "cheat_force_leave",
                            "cheat_swap_team",
                            "assistant_toggle"):
