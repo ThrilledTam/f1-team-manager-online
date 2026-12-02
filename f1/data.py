@@ -173,19 +173,32 @@ PREV_SEASON_TEAM_ORDER = [
 
 
 # ---------------------------------------------------------------------------
-# v0.3 — champion history, real 2010–2025 (from Matthew's PyCharm
-# screenshot). Age = age at the start of the winning season.
-# Trophies = the driver's CUMULATIVE career championships at that
-# year — so Hamilton's 2014 row is x2 (he also won 2008). Winning
-# team = that year's constructors champion, which is not always the
-# drivers' champion's team (2021: Verstappen/Red Bull, Mercedes won
-# the constructors'; 2024: Verstappen/Red Bull, McLaren won it).
+# v0.3 — champion history, real 2000–2025 (2010–2025 from Matthew's
+# PyCharm screenshot; v0.9.3 extended it down to 2000 from the
+# Jolpica API, the same source as the real_standings.json bake).
+# Age = age at the start of the winning season. Trophies = the
+# driver's CUMULATIVE career championships at that year — so
+# Hamilton's 2014 row is x2 (he also won 2008), and Schumacher's
+# 2000 row is x3 (he also won 1994 and 1995). Winning team = that
+# year's constructors champion, which is not always the drivers'
+# champion's team (2021: Verstappen/Red Bull, Mercedes won the
+# constructors'; 2024: Verstappen/Red Bull, McLaren won it).
 # In-game seasons append a row as each season completes; 2026 is
 # NOT pre-filled — it has not been played yet in the online version.
 # (Matthew's screenshot shows a 2026 Antonelli row, but that is from
 # his local save's simulated season, not canonical history.)
 # ---------------------------------------------------------------------------
-CHAMPION_HISTORY_2010_2025 = [
+CHAMPION_HISTORY_2000_2025 = [
+    {"year": 2000, "driver": "Michael Schumacher", "age": 31, "team": "Ferrari", "points": 108, "trophies": 3, "winning_team": "Ferrari"},
+    {"year": 2001, "driver": "Michael Schumacher", "age": 32, "team": "Ferrari", "points": 123, "trophies": 4, "winning_team": "Ferrari"},
+    {"year": 2002, "driver": "Michael Schumacher", "age": 33, "team": "Ferrari", "points": 144, "trophies": 5, "winning_team": "Ferrari"},
+    {"year": 2003, "driver": "Michael Schumacher", "age": 34, "team": "Ferrari", "points": 93, "trophies": 6, "winning_team": "Ferrari"},
+    {"year": 2004, "driver": "Michael Schumacher", "age": 35, "team": "Ferrari", "points": 148, "trophies": 7, "winning_team": "Ferrari"},
+    {"year": 2005, "driver": "Fernando Alonso", "age": 23, "team": "Renault", "points": 133, "trophies": 1, "winning_team": "Renault"},
+    {"year": 2006, "driver": "Fernando Alonso", "age": 24, "team": "Renault", "points": 134, "trophies": 2, "winning_team": "Renault"},
+    {"year": 2007, "driver": "Kimi Räikkönen", "age": 27, "team": "Ferrari", "points": 110, "trophies": 1, "winning_team": "Ferrari"},
+    {"year": 2008, "driver": "Lewis Hamilton", "age": 23, "team": "McLaren", "points": 98, "trophies": 1, "winning_team": "Ferrari"},
+    {"year": 2009, "driver": "Jenson Button", "age": 29, "team": "Brawn", "points": 95, "trophies": 1, "winning_team": "Brawn"},
     {"year": 2010, "driver": "Sebastian Vettel", "age": 22, "team": "Red Bull", "points": 256, "trophies": 1, "winning_team": "Red Bull"},
     {"year": 2011, "driver": "Sebastian Vettel", "age": 23, "team": "Red Bull", "points": 392, "trophies": 2, "winning_team": "Red Bull"},
     {"year": 2012, "driver": "Sebastian Vettel", "age": 24, "team": "Red Bull", "points": 281, "trophies": 3, "winning_team": "Red Bull"},

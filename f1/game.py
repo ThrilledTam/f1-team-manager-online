@@ -23,7 +23,7 @@ from pathlib import Path
 from . import race as race_mod
 from . import rules as rules_mod
 from .data import (
-    GRID_2026, CHAMPION_HISTORY_2010_2025, PREV_SEASON_DRIVER_ORDER,
+    GRID_2026, CHAMPION_HISTORY_2000_2025, PREV_SEASON_DRIVER_ORDER,
     PREV_SEASON_TEAM_ORDER, TR_2026, ACADEMY_2026, CAREER_STATS,
     STORED_TEAMS_2026,
     circuit_for_round,
@@ -109,11 +109,12 @@ TEAM_REP_QUIET_DROP_MAX = 3
 
 
 def _load_real_standings():
-    """v0.7.0: the real 2010-2025 drivers' + constructors' standings
+    """v0.7.0: the real 2000-2025 drivers' + constructors' standings
     (Jolpica/Ergast API data, baked in as static data — no live
-    fetching at runtime), so the real champion years are clickable
-    too. Returns {} when the file is missing — the game still runs,
-    the real years just have no detail."""
+    fetching at runtime; v0.9.3 extended the bake down to 2000), so
+    the real champion years are clickable too. Returns {} when the
+    file is missing — the game still runs, the real years just have
+    no detail."""
     try:
         with open(Path(__file__).with_name("real_standings.json"),
                   encoding="utf-8") as f:
@@ -190,7 +191,7 @@ def build_new_career(name, host_nickname, chart_on=True):
     driver standings tie-breaker (prev_driver_order) is the 2025
     order, and the teams list is in 2025 constructors order, so at
     0 points both standings show last season's order, like real F1.
-    The champion history is pre-filled with the real 2010–2025 table."""
+    The champion history is pre-filled with the real 2000–2025 table."""
     career = new_career_dict(name, host_nickname, chart_on)
     teams_by_name = {}
     for tdata in GRID_2026["teams"]:
@@ -313,9 +314,10 @@ def build_new_career(name, host_nickname, chart_on=True):
         })
         stored["team_rep"] = 50.0
         career["stored_teams"].append(stored)
-    # v0.3: champion history starts with the real 2010–2025 table;
-    # in-game seasons append as they complete (see end_of_season).
-    career["champion_history"] = [dict(r) for r in CHAMPION_HISTORY_2010_2025]
+    # v0.3: champion history starts with the real 2000–2025 table
+    # (v0.9.3 extended it down to 2000); in-game seasons append as
+    # they complete (see end_of_season).
+    career["champion_history"] = [dict(r) for r in CHAMPION_HISTORY_2000_2025]
     career["next_reg_year"] = 2027
     career["next_reg_kind"] = "Minor"
     set_circuit_for_round(career)
@@ -1030,9 +1032,12 @@ def bot_team_leave_roll(career, rng=None):
 def process_cheat_grid_queue(career, rng=None):
     """v0.9.0 (14): apply the queued cheats-forced grid changes at the
     winter-break open (wb_round 1) — a forced bot join (from the
-    stored pool) or a forced leave (from the grid). A change the grid
-    bounds block (join at 12, leave at 8) is dropped with a media
-    entry, not carried to the next break. Returns the messages."""
+    stored pool), a forced leave (from the grid), or (v0.9.3) a
+    swap (a stored identity takes over a grid team). A change the
+    grid bounds block (join at 12, leave at 8) is dropped with a
+    media entry, not carried to the next break; a swap whose grid
+    or stored team no longer exists is dropped the same way.
+    Returns the messages."""
     rng = rng or random
     queue = list(career.get("cheat_grid_queue") or [])
     career["cheat_grid_queue"] = []
@@ -1053,7 +1058,13 @@ def process_cheat_grid_queue(career, rng=None):
                     f"({why}).",
                     "transfer")
         elif item.get("kind") == "leave":
-            team = get_team(career, item.get("ref"))
+            # The queued ref is a team NAME (the menu picks by name)
+            # — resolve by name, like the immediate winter-break
+            # path. (v0.9.3 fix: this used get_team's id lookup, so
+            # a queued force-leave never matched and silently did
+            # nothing at the break.)
+            team = next((t for t in career["teams"]
+                         if t["name"] == item.get("ref")), None)
             if not team:
                 msgs.append(f"Cheat: no team {item.get('ref')} on the grid.")
                 continue
@@ -1064,6 +1075,33 @@ def process_cheat_grid_queue(career, rng=None):
                     career,
                     f"{team['name']} could not leave the grid ({why}).",
                     "transfer")
+        elif item.get("kind") == "swap":
+            grid_team = next((t for t in career["teams"]
+                              if t["name"] == item.get("ref")), None)
+            stored = stored_team_by_name(career, item.get("stored_ref"))
+            if not grid_team or not stored:
+                missing = (item.get("ref") if not grid_team
+                           else item.get("stored_ref"))
+                msgs.append(
+                    f"Cheat: swap dropped — {missing} is no longer "
+                    f"available.")
+                add_media_entry(
+                    career,
+                    f"The {item.get('stored_ref')} takeover of "
+                    f"{item.get('ref')} fell through — {missing} is "
+                    f"no longer available.",
+                    "transfer")
+                continue
+            ok, why = team_swaps_identity(
+                career, grid_team, stored,
+                keep_relations=item.get("keep_relations", True))
+            msgs.append(f"Cheat: {why}" if ok else f"Cheat: {why}")
+            if not ok:
+                add_media_entry(
+                    career,
+                    f"The {item.get('stored_ref')} takeover of "
+                    f"{item.get('ref')} fell through ({why}).",
+                    "transfer")
     return msgs
 
 
@@ -1072,7 +1110,7 @@ def cheat_force_grid(career, ref, join, rng=None):
     pool) or leave (from the grid) at the EARLIEST time — immediately
     if the career is in a winter break now, otherwise queued for the
     next winter-break open (see process_cheat_grid_queue). The grid
-    bounds still apply (join blocked at 12, leave blocked at 10).
+    bounds still apply (join blocked at 12, leave blocked at 8).
     Returns (ok, message)."""
     rng = rng or random
     if career.get("phase") == "winter_break":
@@ -1093,6 +1131,157 @@ def cheat_force_grid(career, ref, join, rng=None):
     what = "join" if join else "leave"
     return True, (f"Cheat: {ref} will {what} the grid at the next "
                   "winter break.")
+
+
+def _repoint_team_refs(career, old_id, new_id, new_name):
+    """v0.9.3 (1): after a swap exchanges a grid team's identity
+    (and id) with a stored team's, every LIVE reference to the old
+    id follows the team to its new id: drivers' current affiliation
+    (team_id / academy_team_id), their happiness/loyalty memory of
+    the team, supplied teams' supplier link, break notices the
+    team issued, the previous-season order, winter-break ready /
+    offers, pending secret meetings and their cooldowns, and queued
+    pop-ups. Historical references are deliberately NOT re-pointed:
+    a driver's last_team_id and the race-history / snapshot team
+    ids keep the old id, which now resolves to the outgoing
+    identity in the stored pool — history keeps the old name."""
+    for d in career.get("drivers") or []:
+        if d.get("team_id") == old_id:
+            d["team_id"] = new_id
+        if d.get("academy_team_id") == old_id:
+            d["academy_team_id"] = new_id
+        for key in ("happiness_by_team", "loyalty_by_team"):
+            mem = d.get(key) or {}
+            if old_id in mem:
+                # The live relationship (with the team the driver is
+                # at now) wins over any stale memory of the
+                # incoming identity from a past stint.
+                mem[new_id] = mem.pop(old_id)
+    for t in career.get("teams") or []:
+        if t.get("supplier_id") == old_id:
+            t["supplier_id"] = new_id
+            t["supplier_name"] = new_name
+        notice = t.get("break_notice") or {}
+        if notice.get("breaker_id") == old_id:
+            notice["breaker_id"] = new_id
+    career["prev_team_order"] = [
+        new_id if tid == old_id else tid
+        for tid in (career.get("prev_team_order") or [])]
+    career["wb_ready"] = [
+        new_id if tid == old_id else tid
+        for tid in (career.get("wb_ready") or [])]
+    offers = career.get("wb_offers") or {}
+    if old_id in offers:
+        offers[new_id] = offers.pop(old_id)
+    for m in career.get("meetings") or []:
+        if m.get("requester_team_id") == old_id:
+            m["requester_team_id"] = new_id
+    cds = career.get("meeting_cooldowns") or {}
+    for key in list(cds):
+        if key.startswith(f"{old_id}:"):
+            cds[f"{new_id}:{key.split(':', 1)[1]}"] = cds.pop(key)
+    for p in career.get("pending_popups") or []:
+        if p.get("team_id") == old_id:
+            p["team_id"] = new_id
+
+
+def team_swaps_identity(career, grid_team, stored, keep_relations=True):
+    """v0.9.3 (1): a stored team BUYS a grid team — the stored
+    identity takes over the grid team's operation and rebrands it.
+    The grid team keeps EVERYTHING operational: money, car perf,
+    reliability, main / T&R / academy drivers, contracts,
+    constructors' points, research and reg state, and its human
+    owner (who now owns the rebranded team). Only the identity
+    changes — name, colour, titles (c_wins), reputation (team_rep)
+    and is_custom come from the stored identity; the outgoing
+    identity moves onto the stored record with its titles and
+    reputation as of the swap ("never fully delete a team and its
+    identity"). The id is part of the identity exchange, so
+    historical references (race rows, season snapshots, drivers'
+    last_team_id) keep resolving to the outgoing identity in
+    storage — history keeps the old name. The incoming identity
+    takes NO return reputation dip (a buyout is not a comeback).
+    keep_relations: True carries the team's customer/junior deals
+    over to the new identity; False ends every deal involving the
+    team (as customer, junior or parent). Returns (ok, message)."""
+    if not any(t is grid_team for t in career["teams"]):
+        return False, "No such team on the grid."
+    if not any(s is stored for s in (career.get("stored_teams") or [])):
+        return False, "That team is not in the stored pool."
+    old_id, new_id = grid_team["id"], stored["id"]
+    old_name, new_name = grid_team["name"], stored["name"]
+    # Capture the relation shape BEFORE the identity (and id) swap:
+    # supplied_teams matches on the supplier's id.
+    supplied = supplied_teams(career, grid_team)
+    has_supplier = bool(grid_team.get("supplier_id"))
+    # Exchange the identity fields between the two records. The
+    # grid record keeps every operational field; the stored record
+    # keeps its placeholder perf/money (reset on any later join).
+    for field in ("id", "name", "colour", "c_wins", "team_rep",
+                  "is_custom"):
+        grid_team[field], stored[field] = stored[field], grid_team[field]
+    # Live references follow the team to its new id.
+    _repoint_team_refs(career, old_id, new_id, new_name)
+    if keep_relations:
+        # Pending proposals survive the rebrand, ids re-pointed.
+        for p in career.get("relation_proposals") or []:
+            for key in ("proposer_team_id", "target_team_id",
+                        "supplier_team_id", "customer_team_id"):
+                if p.get(key) == old_id:
+                    p[key] = new_id
+    else:
+        # Every deal involving the team ends — the teams it
+        # supplies become independent, its own supplier link is
+        # cut, and pending proposals involving it expire.
+        for cust in supplied:
+            _end_relation(career, cust)
+        if has_supplier:
+            _end_relation(career, grid_team)
+        career["relation_proposals"] = [
+            p for p in (career.get("relation_proposals") or [])
+            if old_id not in (p.get("proposer_team_id"),
+                              p.get("target_team_id"),
+                              p.get("supplier_team_id"),
+                              p.get("customer_team_id"))]
+        # The junior-share tallies belonged to the ended deals.
+        grid_team["junior_share_last_race"] = 0.0
+        grid_team["junior_share_season"] = 0.0
+        grid_team["junior_share_received_last_race"] = 0.0
+        grid_team["junior_share_received_season"] = 0.0
+    log_transfer(career, f"{new_name} takes over {old_name}")
+    add_media_entry(career,
+                    f"{new_name} have bought {old_name} and will "
+                    f"race under the {new_name} name from the "
+                    f"{career.get('year')} season.",
+                    "transfer")
+    return True, f"{new_name} takes over {old_name} ✓"
+
+
+def cheat_swap_team(career, grid_ref, stored_ref, keep_relations=True,
+                    rng=None):
+    """v0.9.3 (1): cheats swap-a-team — a stored identity buys a
+    grid team at the earliest winter break: immediately if the
+    career is in one now, otherwise queued for the next
+    winter-break open (see process_cheat_grid_queue). Grid bounds
+    do not apply (the grid size is unchanged). Both refs are
+    validated up front so a typo fails now, not at the break.
+    Returns (ok, message)."""
+    grid_team = next((t for t in career["teams"]
+                      if t["name"] == grid_ref), None)
+    if not grid_team:
+        return False, f"No team {grid_ref} on the grid."
+    stored = stored_team_by_name(career, stored_ref)
+    if not stored:
+        return False, f"No stored team {stored_ref}."
+    if career.get("phase") == "winter_break":
+        ok, why = team_swaps_identity(career, grid_team, stored,
+                                      keep_relations=keep_relations)
+        return ok, f"Cheat: {why}" if ok else why
+    career.setdefault("cheat_grid_queue", []).append({
+        "kind": "swap", "ref": grid_ref, "stored_ref": stored_ref,
+        "keep_relations": bool(keep_relations)})
+    return True, (f"Cheat: {stored_ref} will take over {grid_ref} "
+                  f"at the next winter break.")
 
 
 # ---------------------------------------------------------------------------
@@ -5808,8 +5997,8 @@ def detect_championship_clinch(career):
             tm = get_team(career, d["last_team_id"])
         # v0.8.3: trophies come from the driver's own cumulative
         # count (d["cha"]) + this title — never by counting history
-        # rows, which start at 2010 and miss pre-2010 titles
-        # (Hamilton 2008, Alonso 2005/2006).
+        # rows, which start at 2000 and miss pre-2000 titles
+        # (Schumacher 1994/95).
         cel["driver"] = {
             "name": d["name"],
             "team": tm["name"] if tm else "",
@@ -6019,8 +6208,11 @@ def end_of_season(career, rng=None):
             f"{f2_champ['name']} won F2 and leaves the feeder series "
             f"(stays Test & Reserve)")
     # Prize money (Main.py): 1st $12M, others 11 - 0.65*pos. Plus EPSCI.
+    # v0.9.3 (2): the formula lives in rules.prize_money_for_pos —
+    # the Standings tab's Projected Prize column reads the same
+    # numbers, so the projection matches what is paid here.
     for pos, team in enumerate(standings, start=1):
-        team["money"] += 12.0 if pos == 1 else (11.0 - (0.65 * pos))
+        team["money"] += rules_mod.prize_money_for_pos(pos)
         team["money"] += finance_estimates(pos)["epsci"]
     # Retirements (F1 drivers, then T&R drivers, then free agents).
     # v0.7.2: the chance now weighs the whole situation —
@@ -6493,14 +6685,25 @@ def winter_break_recap(career):
     }
 
 
+# v0.9.3 (3): titles won BEFORE 2000 by drivers who still appear in
+# the 2000+ standings — the champion-history rows start at 2000, so
+# a champion with no row at or before the year would derive 0
+# without this seed (Häkkinen 1998/99, Villeneuve 1997). A champion
+# WITH rows needs no seed: their rows' trophies already count the
+# pre-2000 titles (Schumacher's 2000 row is 3).
+PRE_2000_TITLES = {"Mika Häkkinen": 2, "Jacques Villeneuve": 1}
+
+
 def _cumulative_trophies(career, driver_name, year):
     """v0.9.1 (10): a driver's cumulative championships as of a
     year, derived from champion_history — the trophies of their
     most recent championship row at or before that year (0 if they
-    were never champion before that year). The rows only go back
-    to 2010, so a pre-2010 title with no row (Hamilton 2008) reads
-    0 here; game years use the snapshot's cha instead, which is
-    seeded from the real record."""
+    were never champion before that year). The rows go back to
+    2000 (v0.9.3), so Alonso's 2005/06 and Räikkönen's 2007 titles
+    resolve; a champion whose titles are all pre-2000 (Häkkinen,
+    Villeneuve) reads their PRE_2000_TITLES seed instead. Game
+    years use the snapshot's cha instead, which is seeded from
+    the real record."""
     best = 0
     best_year = None
     for r in career.get("champion_history") or []:
@@ -6512,7 +6715,7 @@ def _cumulative_trophies(career, driver_name, year):
         if best_year is None or y > best_year:
             best_year = y
             best = r.get("trophies") or 0
-    return best
+    return max(best, PRE_2000_TITLES.get(driver_name, 0))
 
 
 def get_season_detail(career, year):
@@ -6520,7 +6723,7 @@ def get_season_detail(career, year):
     champion years. In-game years (2026+) come from
     season_snapshots (falling back to last_season for the season
     just finished, in case the snapshot was never written); real
-    years 2010-2025 come from the baked-in REAL_STANDINGS. Returns
+    years 2000-2025 come from the baked-in REAL_STANDINGS. Returns
     {year, source, has_relations, drivers, constructors} — drivers
     carry pos, name, team, team_id (in-game only), points, wins and
     cha (cumulative championships AS OF that year, so the year view
@@ -7768,6 +7971,15 @@ def public_state(career, chart_on, viewer_team_id=None):
         "id": t["id"], "name": t["name"], "colour": t["colour"],
         "c_wins": t.get("c_wins", 0), "is_custom": bool(t.get("is_custom")),
     } for t in (career.get("stored_teams") or [])]
+    # v0.9.3 (2): the end-of-season prize money by constructors'
+    # position (index 0 = P1), computed server-side from the same
+    # formula end_of_season pays — the Standings tab's Projected
+    # Prize column renders the row's position against this table,
+    # so the projection can never drift from the payout. Public
+    # standings information (position -> prize), no hidden data.
+    state["prize_by_pos"] = [
+        round(rules_mod.prize_money_for_pos(pos), 2)
+        for pos in range(1, GRID_MAX_TEAMS + 1)]
     # v0.4: regulation raw numbers NEVER leave the server — a player
     # sees only the percentages and the money cost (reg_view), never
     # the true car performance value. Strip the raw fields from every

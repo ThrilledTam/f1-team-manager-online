@@ -421,6 +421,16 @@ def team_rep_factor(team_pos):
     return min(2.5, 1.0 + (team_pos - 1) * 0.15)
 
 
+def prize_money_for_pos(constructor_pos):
+    """End-of-season prize money for a constructors' finishing
+    position (Main.py): 1st $12M, others 11 - 0.65 x pos. Paid in
+    end_of_season alongside the EPSCI. v0.9.3 (2): the single
+    source for the formula — the Standings tab's Projected Prize
+    column reads the same numbers (public_state's prize_by_pos),
+    so the projection can never drift from what is paid."""
+    return 12.0 if constructor_pos == 1 else (11.0 - (0.65 * constructor_pos))
+
+
 def finance_estimates(constructor_pos):
     """From Main.py Finances screen (displayed as estimates there).
 

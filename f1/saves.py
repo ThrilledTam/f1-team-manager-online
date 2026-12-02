@@ -60,7 +60,7 @@ SAVE_VERSION = 22  # v0.9.1: the "Custom Team Retirements" toggle
 # replaces DSUS). v0.4: standings sort (best finish + earliest
 # round), F2 standings, constructors' wins, Test & Reserve drivers,
 # winter break 3-round offer flow, regulation adaptation/research
-# model. v0.3: champion history pre-filled 2010–2025 + appended per
+# model. v0.3: champion history pre-filled 2000–2025 + appended per
 # in-game season (age / trophies / winning team); no upfront signing
 # cost, break-cost formula, contract choice. v0.2.1: per-team points
 # (team_points) + last team (last_team_id) on drivers. v0.2:
@@ -269,15 +269,16 @@ def migrate_save(doc):
             d["loyalty"] = d["loyalty_by_team"].get(d["last_team_id"], 3.0)
     # v0.3: champion history. A save from before v0.3 has none, or only
     # in-game rows (v0.2 appended {year, driver, team, points} per
-    # completed season). Either way it gains the real 2010–2025 table
-    # for any year it does not already have, keeping any in-game rows
-    # (e.g. a simulated 2026) in place, sorted by year. Rows that
-    # predate the new fields show "—" for age / trophies / winning
-    # team in the UI.
-    from .data import CHAMPION_HISTORY_2010_2025
+    # completed season). Either way it gains the real 2000–2025 table
+    # (v0.9.3 extended it down to 2000 — existing saves pick the
+    # 2000–2009 rows up here) for any year it does not already have,
+    # keeping any in-game rows (e.g. a simulated 2026) in place,
+    # sorted by year. Rows that predate the new fields show "—" for
+    # age / trophies / winning team in the UI.
+    from .data import CHAMPION_HISTORY_2000_2025
     existing = doc.get("champion_history") or []
     have_years = {r.get("year") for r in existing}
-    merged = ([dict(r) for r in CHAMPION_HISTORY_2010_2025
+    merged = ([dict(r) for r in CHAMPION_HISTORY_2000_2025
                if r["year"] not in have_years]
               + [dict(r) for r in existing])
     for r in merged:
