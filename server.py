@@ -170,6 +170,10 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
     cheat_force_leave {team_name}         # v0.9.0 (14): force a grid team
                                           # to LEAVE the sport at the next
                                           # winter break — or now, if in one
+    cheat_swap_team {grid_team,          # v0.9.3 (1): a stored identity
+      stored_team, keep_relations}       # BUYS a grid team (rebrand)
+                                          # at the next winter break —
+                                          # or now, if in one
     ping         {}
   Server -> client:
     joined       {code, player_id, room}  # this player only
@@ -774,7 +778,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.2"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.3"}
 
 
 @app.get("/api/saves")
@@ -987,7 +991,7 @@ async def ws_endpoint(ws: WebSocket):
             elif mtype == "season_detail":
                 # v0.7.0: clickable champion years — the full standings
                 # for one season (in-game snapshots, or the baked-in
-                # real 2010-2025 table). Sent on demand, not with
+                # real 2000-2025 table). Sent on demand, not with
                 # every broadcast: the real table alone is ~58KB.
                 if not career:
                     await send_error(ws, "No career running.")
@@ -1547,6 +1551,7 @@ async def ws_endpoint(ws: WebSocket):
                            "cheat_adjust", "cheat_driver",
                            "cheat_retirements", "cheat_retire_toggle",
                            "cheat_force_join", "cheat_force_leave",
+                           "cheat_swap_team",
                            "assistant_toggle"):
                 # v0.7.4: Notes and the cheats menu. Notes work between
                 # races and in the winter break (the tab is on the
@@ -1660,6 +1665,25 @@ async def ws_endpoint(ws: WebSocket):
                         ok, why = game.cheat_force_grid(
                             career, msg.get("team_name"),
                             mtype == "cheat_force_join", rng=rng)
+                        if not ok:
+                            await send_error(ws, why)
+                        else:
+                            await ws.send_json({"type": "action", "action": mtype,
+                                                "ok": True, "message": why})
+                            await broadcast(room)
+                            await ws.send_json({"type": "cheat_state",
+                                                "cheat": game.cheat_state(career)})
+                    elif mtype == "cheat_swap_team":
+                        # v0.9.3 (1): swap-a-team — a stored identity
+                        # buys a grid team (rebranding it) at the
+                        # earliest winter break; keep_relations is
+                        # the menu's per-swap toggle.
+                        ok, why = game.cheat_swap_team(
+                            career, msg.get("grid_team"),
+                            msg.get("stored_team"),
+                            keep_relations=bool(
+                                msg.get("keep_relations", True)),
+                            rng=rng)
                         if not ok:
                             await send_error(ws, why)
                         else:
