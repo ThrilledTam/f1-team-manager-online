@@ -799,7 +799,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.5"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.6"}
 
 
 @app.get("/api/saves")
