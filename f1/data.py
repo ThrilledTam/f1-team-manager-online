@@ -131,14 +131,47 @@ CALENDAR = [
     {"name": "Canadian Grand Prix", "circuit": "Circuit Gilles Villeneuve", "laps": 70},
     {"name": "Austrian Grand Prix", "circuit": "Red Bull Ring", "laps": 71},
     {"name": "British Grand Prix", "circuit": "Silverstone Circuit", "laps": 52},
+    # v0.9.5: twelve more real circuits (rounds 13-24). A season of
+    # N rounds uses the first N entries of this fixed order.
+    {"name": "Belgian Grand Prix", "circuit": "Circuit de Spa-Francorchamps", "laps": 44},
+    {"name": "Hungarian Grand Prix", "circuit": "Hungaroring", "laps": 70},
+    {"name": "Dutch Grand Prix", "circuit": "Circuit Zandvoort", "laps": 72},
+    {"name": "Italian Grand Prix", "circuit": "Autodromo Nazionale Monza", "laps": 53},
+    {"name": "Azerbaijan Grand Prix", "circuit": "Baku City Circuit", "laps": 51},
+    {"name": "Singapore Grand Prix", "circuit": "Marina Bay Street Circuit", "laps": 62},
+    {"name": "United States Grand Prix", "circuit": "Circuit of the Americas", "laps": 56},
+    {"name": "Mexico City Grand Prix", "circuit": "Autodromo Hermanos Rodriguez", "laps": 71},
+    {"name": "São Paulo Grand Prix", "circuit": "Interlagos Circuit", "laps": 71},
+    {"name": "Las Vegas Grand Prix", "circuit": "Las Vegas Strip Circuit", "laps": 50},
+    {"name": "Qatar Grand Prix", "circuit": "Lusail International Circuit", "laps": 57},
+    {"name": "Abu Dhabi Grand Prix", "circuit": "Yas Marina Circuit", "laps": 58},
 ]
 
 
 def circuit_for_round(round_no):
-    """The Grand Prix for a 1-based round number (1..12)."""
+    """The Grand Prix for a 1-based round number (1..24)."""
     if 1 <= round_no <= len(CALENDAR):
         return CALENDAR[round_no - 1]
     return {"name": f"Round {round_no}", "circuit": "", "laps": 57}
+
+
+# v0.9.5: real per-race podiums 2000-2025, baked at build time from
+# the Jolpica/Ergast API into real_podiums.json (same pattern as
+# real_standings.json). Shape: {year: [[race_name, [[driver, team],
+# ...podium]], ...]} in round order. Race History renders these
+# alongside the in-game seasons.
+def _load_real_podiums():
+    import json as _json
+    from pathlib import Path as _Path
+    path = _Path(__file__).parent / "real_podiums.json"
+    try:
+        raw = _json.loads(path.read_text())
+    except Exception:
+        return {}
+    return {int(year): rounds for year, rounds in raw.items()}
+
+
+REAL_RACE_PODIUMS = _load_real_podiums()
 
 
 # ---------------------------------------------------------------------------

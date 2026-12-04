@@ -14,7 +14,12 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-SAVE_VERSION = 22  # v0.9.1: the "Custom Team Retirements" toggle
+SAVE_VERSION = 23  # v0.9.5: variable season length (season_length,
+# next_season_length, calendar_vote) + bot team traits/aggression +
+# the Team Traits toggle + relation-quality tracking (donations,
+# tie start) + supply-offer rejection cooldowns + winter-break
+# approach state (wb_phase/acceptances/picks/approach_paid) +
+# reg_unadapted_initial. v0.9.1: the "Custom Team Retirements" toggle
 # (custom_team_retirements, default OFF) + the stored pool grows
 # 14 -> 19 (five more car companies) + the BMW / Maserati /
 # Bentley colours are spaced out. v0.9.0: stored teams (the 14-team
@@ -597,6 +602,45 @@ def migrate_save(doc):
         for key in ("qual", "race"):
             for row in entry.get(key) or []:
                 row.pop("time", None)
+    # v0.9.5 (save v23): variable season length + the calendar
+    # vote, bot team traits, relation-quality tracking, supply
+    # rejection cooldowns, winter-break approach state, and the reg
+    # freeze snapshot. Existing careers keep their 12-round season;
+    # grid teams get randomised traits (deterministic per team id);
+    # stored teams stay trait-less until they join.
+    from .game import seeded_traits_for as _seeded_traits_for
+    if not doc.get("season_length"):
+        doc["season_length"] = 12
+    doc.setdefault("next_season_length", None)
+    doc.setdefault("calendar_vote", None)
+    doc.setdefault("team_traits_custom", False)
+    doc.setdefault("relation_cooldowns", {})
+    doc.setdefault("wb_phase", "approaches")
+    doc.setdefault("wb_acceptances", {})
+    doc.setdefault("wb_picks", {})
+    doc.setdefault("wb_approach_paid", {})
+    doc.setdefault("wb_last_results", [])
+    for team in doc.get("teams") or []:
+        if not team.get("traits"):
+            team["traits"], team["aggression"] = _seeded_traits_for(
+                team.get("id") or team.get("name") or "")
+        team.setdefault("aggression", 3)
+        team.setdefault("relation_donations_count", 0)
+        team.setdefault("relation_donations_total", 0.0)
+        if team.get("sup_stage"):
+            team.setdefault("relation_since_year", doc.get("year"))
+        else:
+            team.setdefault("relation_since_year", None)
+        if "reg_unadapted_initial" not in team:
+            team["reg_unadapted_initial"] = float(
+                team.get("reg_unadapted") or 0.0)
+    for team in doc.get("stored_teams") or []:
+        team.setdefault("traits", [])
+        team.setdefault("aggression", 3)
+        team.setdefault("relation_donations_count", 0)
+        team.setdefault("relation_donations_total", 0.0)
+        team.setdefault("relation_since_year", None)
+        team.setdefault("reg_unadapted_initial", 0.0)
     # v0.7.2: a document that has been through every migration step
     # above IS at the current format, so it reports the current
     # version — an old save loaded through load_save used to keep

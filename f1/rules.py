@@ -6,6 +6,12 @@ import math
 import random
 
 SEASON_LENGTH = 12
+# v0.9.5: season length is variable (12-24 rounds). SEASON_LENGTH
+# stays as the legacy default for careers built without an explicit
+# length; each career carries its own season_length.
+SEASON_LENGTH_MIN = 12
+SEASON_LENGTH_MAX = 24
+SEASON_LENGTH_DEFAULT = 16   # career-setup default if untouched
 REG_CHANGE_YEAR = 2026
 REG_INTERVALS = 4
 MAX_SEASONS = 30
@@ -500,3 +506,67 @@ def bribe_want(happiness_value, loyalty_value):
     lvl = happiness_level(loyalty_value)
     mult = 2.0 if lvl >= 4 else (1.0 if lvl == 3 else 0.5)
     return base * mult
+
+
+# ---------------------------------------------------------------------------
+# v0.9.5 helpers
+# ---------------------------------------------------------------------------
+
+def reg_opens_round_for(season_length):
+    """Round at which the reg state freezes and adaptation / reg
+    research open: the first round of the second half of the season
+    (12 -> 7, 14 -> 8, 24 -> 13)."""
+    return int(season_length) // 2 + 1
+
+
+def calendar_vote_options(season_length):
+    """The calendar-length vote options as deltas from the current
+    length. Normally {-2, keep, +2}; near the bounds the option set
+    shifts instead of clamping (Matthew's rule): if current-2 < 12
+    the options are {0, +2, +4}; if current+2 > 24 they are
+    {-4, -2, 0}."""
+    n = int(season_length)
+    if n - 2 < SEASON_LENGTH_MIN:
+        return [0, 2, 4]
+    if n + 2 > SEASON_LENGTH_MAX:
+        return [-4, -2, 0]
+    return [-2, 0, 2]
+
+
+# v0.9.5 Addition A: a reg change hurts reliability in proportion to
+# the share of reg-affected parts left unadapted. 100% unadapted
+# costs 8 percentage points (minor) or 16 (major); fully adapted
+# costs nothing. Reliability is stored 0..1, so the loss is a
+# fraction (8 points = 0.08).
+REG_REL_LOSS_MINOR = 0.08
+REG_REL_LOSS_MAJOR = 0.16
+
+
+def reg_reliability_loss(unadapted_share, major):
+    """Reliability loss (0..1 fraction) for leaving unadapted_share
+    (0..1) of the reg-affected parts unadapted."""
+    share = max(0.0, min(1.0, float(unadapted_share or 0.0)))
+    return share * (REG_REL_LOSS_MAJOR if major else REG_REL_LOSS_MINOR)
+
+
+# v0.9.5 item 6: winter-break approach cost. The total cost of n
+# offerings in one WB round is $0.5M x 2^(n-1): 1 = $0.5M, 2 =
+# $1.0M, 3 = $2.0M, 4 = $4.0M. Approaches are charged
+# incrementally: the n-th approach costs total(n) - total(n-1).
+APPROACH_BASE_COST = 0.5
+
+
+def approach_total_cost(n):
+    """Total $M cost of n countable approaches in one WB round."""
+    n = int(n)
+    if n <= 0:
+        return 0.0
+    return APPROACH_BASE_COST * (2 ** (n - 1))
+
+
+def approach_marginal_cost(n):
+    """$M cost of the n-th approach (n >= 1)."""
+    n = int(n)
+    if n <= 0:
+        return 0.0
+    return approach_total_cost(n) - approach_total_cost(n - 1)

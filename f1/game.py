@@ -25,7 +25,7 @@ from . import rules as rules_mod
 from .data import (
     GRID_2026, CHAMPION_HISTORY_2000_2025, PREV_SEASON_DRIVER_ORDER,
     PREV_SEASON_TEAM_ORDER, TR_2026, ACADEMY_2026, CAREER_STATS,
-    STORED_TEAMS_2026,
+    STORED_TEAMS_2026, REAL_RACE_PODIUMS,
     circuit_for_round,
 )
 from .models import make_driver, make_team, new_career_dict
@@ -38,8 +38,10 @@ from .rules import (
     ILLNESS_MIN_ROUNDS, REG_ADAPT_COST_PER_POINT, REG_OPENS_ROUND,
     REG_MAJOR_TARGET, REG_MINOR_TARGET, TR_FINE_FREE_COUNT,
     TR_RESEARCH_BONUS, WINTER_BREAK_ROUNDS, add_perf_gain, add_rel_gain,
+    approach_marginal_cost, approach_total_cost, calendar_vote_options,
     extra_driver_fine, finance_estimates, grow_rating, is_retiring,
-    reg_change, reg_change_v2, retirement_chance, update_points_dist,
+    reg_change, reg_change_v2, reg_opens_round_for, reg_reliability_loss,
+    retirement_chance, update_points_dist,
 )
 
 CUSTOM_TEAM_MONEY = 6.0
@@ -106,6 +108,113 @@ TEAM_REP_PROPOSAL_FLOOR = 25.0    # below this, bots cool on proposals
 TEAM_REP_PROPOSAL_MAX_CUT = 0.6   # at rep 0 a bot's acceptance is x0.4
 TEAM_REP_QUIET_DROP_STEP = 15.0   # rep points below 50 per +1 offer drop
 TEAM_REP_QUIET_DROP_MAX = 3
+
+# ---------------------------------------------------------------------------
+# v0.9.5 item 9: variable season length (12-24 rounds). The current
+# season's length is fixed at season start; the calendar vote sets
+# next season's. Salary is paid per round (annual / rounds), the reg
+# freeze scales to the first round of the second half, and the vote
+# opens at the start of round floor(N/2).
+# ---------------------------------------------------------------------------
+
+def season_length(career):
+    """The current season's round count (12 for pre-v0.9.5 saves)."""
+    try:
+        n = int(career.get("season_length") or SEASON_LENGTH)
+    except (TypeError, ValueError):
+        n = SEASON_LENGTH
+    return max(12, min(24, n))
+
+
+def rounds_per_season(career):
+    """Rounds per season for salary / break-fee arithmetic: during
+    the winter break the upcoming season's (voted) length, otherwise
+    the current season's."""
+    if career.get("phase") == "winter_break":
+        nxt = career.get("next_season_length")
+        if nxt:
+            return max(12, min(24, int(nxt)))
+    return season_length(career)
+
+
+def reg_open_round(career):
+    """Round at which the reg state freezes and adaptation opens."""
+    return reg_opens_round_for(season_length(career))
+
+
+def vote_open_round(career):
+    """Round at whose start the calendar-length vote opens."""
+    return season_length(career) // 2
+
+
+# v0.9.5 item 3: bot team traits. A bot team has 1-2 traits; its
+# aggression (1-5) scales how strongly the traits bend decisions
+# (1 = near-baseline, 5 = full trait effect). Trait parameters:
+#   ramp_exp      — exponent of the reg-saving ramp through the
+#                   season (lower = saves earlier)
+#   research_frac — reg-research target as a fraction of the
+#                   optimum spend ($10M minor / $20M major)
+#   research_share— share of post-adaptation money a bot puts into
+#                   reg research each round once regs are open
+#   current_mult  — multiplier on current-car research spending
+#   supply        — how much the trait pushes relation proposals
+# The baseline (no trait pull) is ramp 1.0 / research 0.6 / share
+# 0.6 / current 1.0. Two traits average their parameters.
+BOT_TRAITS = ("invest", "save", "balanced", "supply")
+TRAIT_PARAMS = {
+    "invest":   {"ramp_exp": 1.9, "research_frac": 0.35,
+                 "research_share": 0.40, "current_mult": 1.25,
+                 "supply": 0.0},
+    "save":     {"ramp_exp": 0.55, "research_frac": 1.00,
+                 "research_share": 0.85, "current_mult": 0.70,
+                 "supply": 0.0},
+    "balanced": {"ramp_exp": 1.0, "research_frac": 0.65,
+                 "research_share": 0.65, "current_mult": 1.0,
+                 "supply": 0.0},
+    "supply":   {"ramp_exp": 1.0, "research_frac": 0.60,
+                 "research_share": 0.60, "current_mult": 1.0,
+                 "supply": 1.0},
+}
+TRAIT_BASELINE = {"ramp_exp": 1.0, "research_frac": 0.60,
+                  "research_share": 0.60, "current_mult": 1.0,
+                  "supply": 0.0}
+# Reg-research optimum spends (the reg_change_v2 caps are reached
+# at $10M minor / $20M major).
+REG_RESEARCH_OPTIMUM = {"minor": 10.0, "major": 20.0}
+
+
+def random_traits(rng):
+    """A fresh trait assignment: 1 trait (60%) or 2 (40%), plus an
+    aggression level 1-5."""
+    traits = [rng.choice(BOT_TRAITS)]
+    if rng.random() < 0.4:
+        second = rng.choice([t for t in BOT_TRAITS if t != traits[0]])
+        traits.append(second)
+    return traits, rng.randint(1, 5)
+
+
+def seeded_traits_for(team_id):
+    """Deterministic trait assignment from a team id (career build
+    + save migration — stable across reloads, varies per career
+    because team ids are random)."""
+    seed = zlib.crc32(str(team_id).encode("utf-8"))
+    return random_traits(random.Random(seed))
+
+
+def trait_params(team):
+    """The team's effective trait parameters: its traits' values
+    averaged, then pulled from the baseline by aggression
+    (aggression 1 = baseline, 5 = full trait effect)."""
+    traits = [t for t in (team.get("traits") or []) if t in TRAIT_PARAMS]
+    if not traits:
+        return dict(TRAIT_BASELINE)
+    agg = max(1, min(5, int(team.get("aggression") or 3)))
+    pull = (agg - 1) / 4.0
+    out = {}
+    for key, base in TRAIT_BASELINE.items():
+        avg = sum(TRAIT_PARAMS[t][key] for t in traits) / len(traits)
+        out[key] = base + (avg - base) * pull
+    return out
 
 
 def _load_real_standings():
@@ -183,7 +292,7 @@ def driver_initials(name):
 # Construction
 # ---------------------------------------------------------------------------
 
-def build_new_career(name, host_nickname, chart_on=True):
+def build_new_career(name, host_nickname, chart_on=True, season_length=12):
     """A fresh 2026 career: 11 teams, 22 F1 drivers, 33 free agents, 22 F2,
     5 queued rookies, 68 pool rookies (all from GRID_2026).
 
@@ -191,8 +300,15 @@ def build_new_career(name, host_nickname, chart_on=True):
     driver standings tie-breaker (prev_driver_order) is the 2025
     order, and the teams list is in 2025 constructors order, so at
     0 points both standings show last season's order, like real F1.
-    The champion history is pre-filled with the real 2000–2025 table."""
+    The champion history is pre-filled with the real 2000–2025 table.
+
+    v0.9.5: season_length (12-24) is the first season's round count
+    (career setup chooses it; the setup default is 16)."""
     career = new_career_dict(name, host_nickname, chart_on)
+    try:
+        career["season_length"] = max(12, min(24, int(season_length)))
+    except (TypeError, ValueError):
+        career["season_length"] = 12
     teams_by_name = {}
     for tdata in GRID_2026["teams"]:
         team = make_team(tdata)
@@ -203,6 +319,14 @@ def build_new_career(name, host_nickname, chart_on=True):
         if tdata.get("supplier"):
             sup = teams_by_name.get(tdata["supplier"])
             team["supplier_id"] = sup["id"] if sup else None
+    # v0.9.5 item 3: every grid team gets traits + aggression at
+    # career start (randomised per career via the team id; they
+    # only steer bot decisions). Item 4: the 2026 starting
+    # relations count as ties begun in 2026.
+    for team in career["teams"]:
+        team["traits"], team["aggression"] = seeded_traits_for(team["id"])
+        if team.get("sup_stage"):
+            team["relation_since_year"] = 2026
     for team, tdata in zip(career["teams"], GRID_2026["teams"]):
         for key, slot in (("d1", "driver1_id"), ("d2", "driver2_id")):
             d = make_driver(tdata[key], status="f1", team_id=team["id"])
@@ -419,10 +543,10 @@ def academy_fine_per_race(career, team):
 
 def academy_cost_per_race(career, team):
     """v0.4.2: what the academy costs per race — 1/3 of each
-    academy driver's salary per season, paid salary/36 after
-    each race."""
+    academy driver's salary per season, paid after each race
+    (v0.9.5: salary / 3 / rounds in the season)."""
     total = sum(d["salary"] for d in team_academy_drivers(career, team))
-    return round(total / 3.0 / SEASON_LENGTH, 4)
+    return round(total / 3.0 / rounds_per_season(career), 4)
 
 
 def extra_charges_per_race(career, team):
@@ -498,12 +622,13 @@ def constructor_pos(career, team_id):
 
 
 def salary_per_round(career, team):
-    """Salary cost after each race: salary/12 for every driver on the
-    team — the two main drivers AND any T&R drivers. v0.4: T&R
-    drivers are paid their FULL salary even though they do not race."""
+    """Salary cost after each race: annual salary / rounds for every
+    driver on the team — the two main drivers AND any T&R drivers.
+    v0.4: T&R drivers are paid their FULL salary even though they
+    do not race. v0.9.5: divided by the season's round count."""
     total = sum(d["salary"] for d in team_drivers(career, team))
     total += sum(d["salary"] for d in team_tr_drivers(career, team))
-    return total / SEASON_LENGTH
+    return total / season_length(career)
 
 
 # ---------------------------------------------------------------------------
@@ -533,6 +658,13 @@ def choose_team(career, team_id, player_id, allow_takeover=False):
     team["owner_player_id"] = player_id
     if career.get("phase") == "winter_break":
         (career.get("wb_offers") or {}).pop(team["id"], None)
+        (career.get("wb_acceptances") or {}).pop(team["id"], None)
+        (career.get("wb_picks") or {}).pop(team["id"], None)
+        # v0.9.5 item 6: refund the bot's approach cost — the human
+        # starts with a clean slate (and their money back).
+        paid = float((career.get("wb_approach_paid") or {}).pop(team["id"], 0.0))
+        if paid:
+            team["money"] = round(team["money"] + paid, 2)
         if team["id"] in (career.get("wb_ready") or []):
             career["wb_ready"].remove(team["id"])
     return True, f"You took over {team['name']} ✓"
@@ -590,6 +722,9 @@ def create_custom_team(career, player_id, name, colour, d1_id, d2_id):
     team["is_custom"] = True
     team["is_ai"] = False
     team["owner_player_id"] = player_id
+    # v0.9.5 item 3: every team record carries traits (inert while
+    # human-run; they steer the team if it ever becomes a bot).
+    team["traits"], team["aggression"] = seeded_traits_for(team["id"])
     career["teams"].append(team)
     for d, slot in zip(picked, ("driver1_id", "driver2_id")):
         d["status"] = "f1"
@@ -695,7 +830,16 @@ def team_joins_grid(career, stored, is_ai, owner_player_id, rng=None):
     stored["reg_total"] = 0.0
     stored["reg_adapted"] = 0.0
     stored["reg_unadapted"] = 0.0
+    stored["reg_unadapted_initial"] = 0.0
     stored["reg_pending"] = False
+    # v0.9.5 item 3: a returning team keeps its last traits; a
+    # first-time joiner (no traits yet) gets a randomised set.
+    if not stored.get("traits"):
+        stored["traits"], stored["aggression"] = random_traits(rng)
+    # v0.9.5 item 4: a joining team has no relation history.
+    stored["relation_donations_count"] = 0
+    stored["relation_donations_total"] = 0.0
+    stored["relation_since_year"] = None
     stored["driver1_id"] = None
     stored["driver2_id"] = None
     stored["is_ai"] = bool(is_ai)
@@ -1378,21 +1522,35 @@ def do_tuning(career, team_id, value):
 
 def reg_open_for(career, team):
     """v0.4 (feature 7): regulation research (adaptation + research
-    for next season's regulations) is open from the start of round 7,
-    and stays open during the winter break while a reg change is
-    pending. Before round 7 the control is greyed out."""
+    for next season's regulations) is open from the first round of
+    the season's second half (v0.9.5: round floor(N/2)+1), and
+    stays open during the winter break while a reg change is
+    pending. Before that the control is greyed out."""
     if career.get("phase") == "winter_break":
         return bool(team.get("reg_pending"))
-    return career.get("phase") == "round" and career.get("round", 1) >= REG_OPENS_ROUND
+    return (career.get("phase") == "round"
+            and career.get("round", 1) >= reg_open_round(career))
+
+
+def reg_unadapted_share(team):
+    """v0.9.5 Addition A: the share of reg-affected parts still
+    unadapted — unadapted now / unadapted at the freeze (0 when
+    nothing needed adapting, e.g. the minor-year bottom team)."""
+    initial = float(team.get("reg_unadapted_initial") or 0.0)
+    if initial <= 0:
+        return 0.0
+    return max(0.0, min(1.0,
+                        float(team.get("reg_unadapted") or 0.0) / initial))
 
 
 def init_reg_state(career):
-    """v0.4 (feature 7): at the start of round 7, initialise every
-    team's regulation state for next season's regulations, from the
-    car perf at round 7. Minor year: unadapted = own perf - bottom
-    team's perf (the top team adapts the most, the bottom team is
-    fully adapted and can research straight away). Major year: ALL
-    parts are unadapted (unadapted = the full car perf)."""
+    """v0.4 (feature 7): when regulation research opens, initialise
+    every team's regulation state for next season's regulations,
+    from the car perf at that moment. Minor year: unadapted = own
+    perf - bottom team's perf (the top team adapts the most, the
+    bottom team is fully adapted and can research straight away).
+    Major year: ALL parts are unadapted (unadapted = the full car
+    perf)."""
     if not career["teams"]:
         return
     major = career.get("next_reg_kind") == "Major"
@@ -1407,18 +1565,25 @@ def init_reg_state(career):
         unadapted = total if major else max(0.0, total - bottom)
         team["reg_total"] = total
         team["reg_unadapted"] = round(unadapted, 2)
+        # v0.9.5 Addition A: remember the freeze amount — the
+        # unadapted share at the rollover scales the reliability hit.
+        team["reg_unadapted_initial"] = round(unadapted, 2)
         team["reg_adapted"] = round(total - unadapted, 2)
         team["reg_pending"] = True
         # reg_research is NOT reset here — it is already 0 for a team
         # that has never researched, and any pool built up before
-        # round 7 (bots only) is kept.
+        # regs opened (bots only) is kept.
 
 
 def reg_view(career, team):
     """v0.4 (feature 7): the regulation progress a player is allowed
     to see — percentages and money ONLY, never the true car
     performance value. Returns {open, adapted_pct, unadapted_pct,
-    adapt_cost, research, kind, year}."""
+    adapt_cost, research, kind, year, opens_round, rel_hit_pct,
+    last_result}. v0.9.5: opens_round is the scaled opening round;
+    rel_hit_pct is the reliability hit (percentage points) the team
+    would take if the season started now; last_result carries the
+    just-applied reg change's outcome for this team."""
     total = float(team.get("reg_total") or 0.0)
     adapted = float(team.get("reg_adapted") or 0.0)
     unadapted = float(team.get("reg_unadapted") or 0.0)
@@ -1428,6 +1593,20 @@ def reg_view(career, team):
     else:
         adapted_pct = 100.0 if not unadapted else 0.0
         unadapted_pct = 100.0 - adapted_pct
+    major = (career.get("pending_reg_kind") or career.get("next_reg_kind")) == "Major"
+    rel_hit_pct = round(100.0 * reg_reliability_loss(
+        reg_unadapted_share(team), major), 1) if team.get("reg_pending") else 0.0
+    last_result = None
+    last = career.get("last_reg_change") or {}
+    if last.get("year") == career.get("year"):
+        for ch in last.get("changes") or []:
+            if ch.get("team") == team["name"]:
+                last_result = {
+                    "kind": last.get("kind"),
+                    "adapted_pct": ch.get("adapted_pct"),
+                    "rel_loss_pct": ch.get("rel_loss_pct", 0.0),
+                }
+                break
     return {
         "open": reg_open_for(career, team),
         "adapted_pct": adapted_pct,
@@ -1436,6 +1615,9 @@ def reg_view(career, team):
         "research": round(float(team.get("reg_research") or 0.0), 2),
         "kind": career.get("next_reg_kind") or "Minor",
         "year": career.get("next_reg_year"),
+        "opens_round": reg_open_round(career),
+        "rel_hit_pct": rel_hit_pct,
+        "last_result": last_result,
     }
 
 
@@ -1448,7 +1630,8 @@ def do_reg_adapt(career, team_id, points=None):
     if not team:
         return False, "No such team."
     if not reg_open_for(career, team):
-        return False, "Regulation research opens at round 7."
+        return False, (f"Regulation research opens at round "
+                       f"{reg_open_round(career)}.")
     unadapted = float(team.get("reg_unadapted") or 0.0)
     if unadapted <= 0:
         return False, "Your car is already fully adapted to the new regulations."
@@ -1488,7 +1671,8 @@ def do_reg_research(career, team_id, amount):
     if not team:
         return False, "No such team."
     if not reg_open_for(career, team):
-        return False, "Regulation research opens at round 7."
+        return False, (f"Regulation research opens at round "
+                       f"{reg_open_round(career)}.")
     if float(team.get("reg_unadapted") or 0.0) > 0:
         return False, ("Adapt your car to the new regulations first — "
                        "regulation research opens once you are 100% adapted.")
@@ -1509,35 +1693,40 @@ def do_reg_research(career, team_id, amount):
 def rounds_remaining_for(career, driver):
     """v0.7.3: rounds left on a driver's contract, shared by
     break_fee_for_driver and the academy poach fee — in the winter
-    break: contract years x 12 rounds; in season: the rest of this
-    season plus the full seasons left after it."""
+    break: contract years x rounds per season; in season: the rest
+    of this season plus the full seasons left after it. v0.9.5:
+    rounds per season is the season's (or, in the break, the voted
+    next season's) length."""
+    n = rounds_per_season(career)
     if career.get("phase") == "winter_break":
-        return driver["contract_left"] * SEASON_LENGTH
-    return ((SEASON_LENGTH - career["round"] + 1)
-            + max(0, driver["contract_left"] - 1) * SEASON_LENGTH)
+        return driver["contract_left"] * n
+    return ((n - career["round"] + 1)
+            + max(0, driver["contract_left"] - 1) * n)
 
 
 def break_fee_for_driver(career, driver):
     """v0.4: the contract-break fee for one driver, from the v0.3
-    formula — rounds_remaining x salary/12 + $3.0M (v0.7.3: the
+    formula — rounds_remaining x salary/rounds + $3.0M (v0.7.3: the
     flat was $2.0M), where rounds_remaining is
     rounds_remaining_for() above. Used for the occupant of a seat
     being replaced AND for poaching a driver out of another team's
     contract. It is the shared formula, so the $3.0M flat also
     raises the seat-occupant break fee and release fees."""
     rounds_remaining = rounds_remaining_for(career, driver)
-    return round(rounds_remaining * driver["salary"] / SEASON_LENGTH + 3.0, 2)
+    return round(rounds_remaining * driver["salary"]
+                 / rounds_per_season(career) + 3.0, 2)
 
 
 def academy_poach_fee(career, driver):
     """v0.7.3: poaching an academy junior from another team's Driver
     Academy costs half the salary term plus a $1.0M flat fee —
-    rounds_remaining x salary/12 x 0.5 + $1.0M. Academy drivers were
-    free to poach before; signing your OWN academy junior is free
-    (sign_cost only charges this when the academy belongs to
+    rounds_remaining x salary/rounds x 0.5 + $1.0M. Academy drivers
+    were free to poach before; signing your OWN academy junior is
+    free (sign_cost only charges this when the academy belongs to
     another team)."""
     rounds_remaining = rounds_remaining_for(career, driver)
-    return round(rounds_remaining * driver["salary"] / SEASON_LENGTH * 0.5 + 1.0, 2)
+    return round(rounds_remaining * driver["salary"]
+                 / rounds_per_season(career) * 0.5 + 1.0, 2)
 
 
 def sign_cost(career, team_id, driver_id, target):
@@ -2408,6 +2597,10 @@ def request_meeting(career, team_id, driver_id, target, bribe=0.0, rng=None):
         wait = 1 + int(round(2.0 * (hap - 1.0) / 4.0
                              + 2.0 * (loy - 1.0) / 4.0))
         wait = max(1, min(5, wait))
+        # v0.9.5 item 6: a failed winter-break meeting setup means
+        # waiting 3 rounds before approaching that driver again.
+        if career.get("phase") == "winter_break":
+            wait = 3
         career.setdefault("meeting_cooldowns", {})[
             f"{team_id}:{driver_id}"] = wait
         outcome = (f"{d['name']} turned the meeting down — you cannot "
@@ -3069,6 +3262,14 @@ def donate(career, donor_team_id, recipient_team_id, amount):
                        f"supplier.")
     donor["money"] = round(donor["money"] - amount, 2)
     recipient["money"] = round(recipient["money"] + amount, 2)
+    # v0.9.5 item 4: track parent->customer donations on the
+    # customer (count + total during this tie) — a generous parent
+    # makes the customer want to stay supplied (relation quality).
+    if recipient.get("supplier_id") == donor["id"]:
+        recipient["relation_donations_count"] = \
+            int(recipient.get("relation_donations_count") or 0) + 1
+        recipient["relation_donations_total"] = round(
+            float(recipient.get("relation_donations_total") or 0.0) + amount, 2)
     # v0.7.0: giving helps your reputation — +0.2 per $M, capped at
     # +1.0 per transfer. (v0.8.0: donation REQUESTS are gone entirely
     # — a gift is now the only way money moves between teams, so
@@ -3096,6 +3297,10 @@ def _end_relation(career, customer):
     customer["relation_years"] = 0
     customer["wanted"] = []
     customer["break_notice"] = None
+    # v0.9.5 item 4: the tie's quality tracking ends with the tie.
+    customer["relation_donations_count"] = 0
+    customer["relation_donations_total"] = 0.0
+    customer["relation_since_year"] = None
 
 
 def _apply_relation_change(career, proposal):
@@ -3109,6 +3314,10 @@ def _apply_relation_change(career, proposal):
         customer["supplier_name"] = supplier["name"]
         customer["sup_stage"] = 1
         customer["relation_years"] = years
+        # v0.9.5 item 4: a new tie starts its quality tracking.
+        customer["relation_donations_count"] = 0
+        customer["relation_donations_total"] = 0.0
+        customer["relation_since_year"] = career.get("year")
         line = (f"{customer['name']} is now a customer of "
                 f"{supplier['name']} ({years}-year deal)")
     elif kind == "junior":
@@ -3207,6 +3416,20 @@ def _proposal_still_valid(career, proposal):
     return True, "ok"
 
 
+def relation_cooldown_left(career, offerer_id, target_id):
+    """v0.9.5 item 4: rounds left before offerer may propose to
+    target again after a rejection (0 = free to propose)."""
+    return int((career.get("relation_cooldowns") or {}).get(
+        f"{offerer_id}:{target_id}", 0))
+
+
+def _set_relation_cooldown(career, offerer_id, target_id):
+    """v0.9.5 item 4: a rejected supply offer puts the target
+    off-limits to the offerer for 1 round."""
+    career.setdefault("relation_cooldowns", {})[
+        f"{offerer_id}:{target_id}"] = 1
+
+
 def propose_relation(career, proposer_team_id, target_team_id, kind,
                      supplier_team_id=None, years=2, rng=None):
     """v0.6: propose a relation change in the winter break. Either
@@ -3237,6 +3460,14 @@ def propose_relation(career, proposer_team_id, target_team_id, kind,
         return False, "A team cannot form a relation with itself."
     if kind not in ("customer", "junior", "end", "downgrade", "renew"):
         return False, "Unknown relation change."
+    # v0.9.5 item 4: a team that rejected this offerer's supply
+    # offer is off-limits to them for 1 round.
+    if kind in ("customer", "junior"):
+        left = relation_cooldown_left(career, proposer["id"], target["id"])
+        if left > 0:
+            return False, (f"{target['name']} rejected your last offer — "
+                           f"you cannot propose to them again for "
+                           f"{left} round{'s' if left != 1 else ''}.")
     # One pending proposal at a time between any two teams.
     for p in career.get("relation_proposals") or []:
         if {p["proposer_team_id"], p["target_team_id"]} == {proposer["id"], target["id"]}:
@@ -3338,6 +3569,9 @@ def propose_relation(career, proposer_team_id, target_team_id, kind,
         career["relation_proposals"] = [
             p for p in career.get("relation_proposals") or []
             if p["id"] != proposal["id"]]
+        # v0.9.5 item 4: the rejection starts the 1-round cooldown.
+        if kind in ("customer", "junior"):
+            _set_relation_cooldown(career, proposer["id"], target["id"])
         return True, f"{target['name']} declined the proposal."
     return True, f"Proposal sent to {target['name']} — waiting for their answer."
 
@@ -3361,6 +3595,11 @@ def respond_relation(career, responder_team_id, proposal_id, accept):
     career["relation_proposals"] = [p for p in proposals if p["id"] != proposal_id]
     if not accept:
         proposer = get_team(career, proposal["proposer_team_id"])
+        # v0.9.5 item 4: the rejection starts the 1-round cooldown
+        # (symmetric — it blocks a human offerer too).
+        if proposal.get("kind") in ("customer", "junior"):
+            _set_relation_cooldown(career, proposal["proposer_team_id"],
+                                   responder["id"])
         return True, (f"Declined the proposal from "
                       f"{proposer['name'] if proposer else 'that team'}.")
     ok, why = _proposal_still_valid(career, proposal)
@@ -3634,6 +3873,48 @@ def _junior_customer_factor(career, customer):
     return factor
 
 
+def supply_saturation_factor(career, supplier):
+    """v0.9.5 item 4: the more teams a parent already supplies
+    (customers + junior together), the less interested a bot is in
+    being supplied by them — a probability, never a hard cap. At 4
+    supplied teams the factor is ~0.29, so a bot will most likely
+    reject but can still accept."""
+    n = len(supplied_teams(career, supplier))
+    return 1.0 / (1.0 + 0.6 * n)
+
+
+def relation_quality(career, customer):
+    """v0.9.5 item 4: how good a customer views its parent — team
+    reputation (40%), donations received during the tie (35%:
+    frequency + total), and the length of the tie in seasons
+    (25%). 0..1; 0 when the team has no supplier."""
+    supplier = supplier_of(career, customer)
+    if not supplier:
+        return 0.0
+    rep_part = max(0.0, min(1.0, team_rep_of(supplier) / 100.0))
+    count = int(customer.get("relation_donations_count") or 0)
+    total = float(customer.get("relation_donations_total") or 0.0)
+    donation_part = 0.5 * min(1.0, count / 4.0) + 0.5 * min(1.0, total / 8.0)
+    since = customer.get("relation_since_year")
+    seasons = 1
+    if since:
+        seasons = max(1, int(career.get("year") or since) - int(since) + 1)
+    tie_part = min(1.0, seasons / 4.0)
+    return 0.40 * rep_part + 0.35 * donation_part + 0.25 * tie_part
+
+
+def _is_weak_team(career, team):
+    """v0.9.5 item 4: a backmarker / weak-midfield team — perf in
+    the bottom half of the grid. The relation-quality stay bonus
+    only applies while the customer is still weak; a strong
+    customer wants independence."""
+    perfs = sorted(t["perf"] for t in career["teams"])
+    if not perfs:
+        return False
+    median = perfs[len(perfs) // 2]
+    return float(team.get("perf") or 0.0) <= median
+
+
 def bot_accepts_proposal(career, proposal, rng=None):
     """v0.6: a bot target's decision on a pending relation proposal.
     The spec's bot rule, with the roles made explicit (see
@@ -3683,6 +3964,10 @@ def bot_accepts_proposal(career, proposal, rng=None):
                 # back they sit, the less attractive the deal.
                 p *= 1.0 / (1.0 + 0.25 * (sup_pos - 4))
             p *= proposal_rep_factor(team_rep_of(supplier))
+            # v0.9.5 item 4: supply saturation — a parent who
+            # already supplies several teams is less attractive,
+            # however dominant they are.
+            p *= supply_saturation_factor(career, supplier)
             if poor(target):
                 p = min(0.95, p * 1.25)
             if kind == "junior":
@@ -3698,17 +3983,36 @@ def bot_accepts_proposal(career, proposal, rng=None):
             if _is_threat(career, supplier, customer):
                 p *= 0.35
             p *= proposal_rep_factor(team_rep_of(customer))
+            # v0.9.5 item 3: a bot that loves supplying others is
+            # keener to take a customer on (scaled by aggression).
+            supply_pull = trait_params(supplier)["supply"]
+            if supply_pull > 0:
+                p = min(0.95, p * (1.0 + 0.25 * supply_pull))
             if poor(customer):
                 p = min(0.95, p * 1.25)
         return rng.random() < p
     if kind in ("end", "downgrade"):
         expired = (customer.get("relation_years") or 0) <= 0
         other = supplier if target["id"] == customer["id"] else customer
+        # v0.9.5 item 4: a weak customer with a good parent wants
+        # to STAY supplied — it turns down ending the deal.
+        if (target["id"] == customer["id"] and not expired
+                and _is_weak_team(career, customer)
+                and relation_quality(career, customer) >= 0.55):
+            return False
         return expired or much_weaker(other, target)
     if kind == "renew":
         within = lambda a, b: abs(a["perf"] - b["perf"]) <= BOT_PERF_WINDOW
         if target["id"] == customer["id"]:
-            return within(supplier, target) or poor(target)
+            if within(supplier, target) or poor(target):
+                return True
+            # v0.9.5 item 4: relation quality — a weak customer
+            # whose parent treats it well renews even when the
+            # parent has drifted out of the perf window.
+            if _is_weak_team(career, customer):
+                return rng.random() < 0.25 + 0.65 * relation_quality(
+                    career, customer)
+            return False
         return within(customer, supplier)
     return False
 
@@ -3803,6 +4107,15 @@ def bot_winter_relations(career, team, rng=None):
         if (customer.get("relation_years") or 0) <= 0:
             keep = (abs(supplier["perf"] - customer["perf"]) <= BOT_PERF_WINDOW
                     or customer["money"] < BOT_POOR_MONEY)
+            # v0.9.5 item 4: a weak customer with a good parent
+            # wants to renew even outside the perf window; a
+            # supply-loving parent pushes renewals too.
+            if not keep and _is_weak_team(career, customer) \
+                    and relation_quality(career, customer) >= 0.5:
+                keep = True
+            if not keep and team["id"] == supplier["id"] \
+                    and trait_params(team)["supply"] > 0:
+                keep = True
             if keep:
                 other = supplier if team["id"] == customer["id"] else customer
                 propose_relation(career, team["id"], other["id"], "renew",
@@ -3816,6 +4129,25 @@ def bot_winter_relations(career, team, rng=None):
             best = max(others, key=lambda t: (t["perf"], t["name"]))
             propose_relation(career, team["id"], best["id"], "customer",
                              supplier_team_id=best["id"], years=2, rng=rng)
+    # v0.9.5 item 3: a bot that loves supplying others actively
+    # offers supply to an independent team (the weakest by
+    # standings), with a chance scaled by aggression. Saturation
+    # still applies on the receiving side.
+    supply_pull = trait_params(team)["supply"]
+    if supply_pull > 0 and team.get("sup_stage", 0) == 0 \
+            and not team.get("supplier_id") \
+            and len(supplied_teams(career, team)) < 4:
+        candidates = [t for t in career["teams"]
+                      if t["id"] != team["id"]
+                      and t.get("sup_stage", 0) == 0
+                      and not supplied_teams(career, t)
+                      and relation_cooldown_left(career, team["id"], t["id"]) <= 0]
+        if candidates and rng.random() < 0.35 + 0.6 * supply_pull:
+            target = max(candidates,
+                         key=lambda t: (constructor_pos(career, t["id"]),
+                                        t["name"]))
+            propose_relation(career, team["id"], target["id"], "customer",
+                             supplier_team_id=team["id"], years=2, rng=rng)
     # A bot supplier upgrades a customer to junior (one junior max).
     # v0.8.1: a top-4 customer is never offered junior status, and a
     # customer climbing 2+ places over the last 4 races is skipped
@@ -5012,12 +5344,83 @@ def assistant_suggestions(career, team):
     return {"pick": top[0] if top else None, "suggestions": top}
 
 
+def bot_reg_plan(career, team):
+    """v0.9.5 items 2-3: a bot's regulation-preparation plan for the
+    upcoming reg change. Returns {major, adapt_estimate,
+    research_target, target, have, still_needed} ($M figures).
+
+    The floor for every bot: adapt fully and invest meaningfully in
+    reg research (more into a major change). Traits move the
+    research target and (via bot_reg_protected) how early the bot
+    banks the money. Before regs open, the adaptation estimate
+    comes from the bot's own perf + its constructors' position
+    (standings-visible info only): a major change adapts the whole
+    car; a minor change adapts roughly the part of the car above
+    the back of the grid, estimated from position."""
+    params = trait_params(team)
+    if team.get("reg_pending"):
+        kind = career.get("pending_reg_kind") or career.get("next_reg_kind")
+    else:
+        kind = career.get("next_reg_kind")
+    major = kind == "Major"
+    research_target = REG_RESEARCH_OPTIMUM["major" if major else "minor"] \
+        * params["research_frac"]
+    banked = float(team.get("reg_research") or 0.0)
+    if team.get("reg_pending"):
+        unadapted = float(team.get("reg_unadapted") or 0.0)
+        initial = float(team.get("reg_unadapted_initial") or 0.0)
+        adapted_since = max(0.0, initial - unadapted)
+        adapt_estimate = unadapted * REG_ADAPT_COST_PER_POINT
+        have = adapted_since * REG_ADAPT_COST_PER_POINT + banked
+        target = have + adapt_estimate + max(0.0, research_target - banked)
+    else:
+        perf = float(team.get("perf") or 0.0)
+        if major:
+            adapt_estimate = perf * REG_ADAPT_COST_PER_POINT
+        else:
+            n_teams = max(1, len(career["teams"]))
+            pos = constructor_pos(career, team["id"])
+            share = max(0.0, min(1.0, (n_teams - pos + 1) / n_teams)) * 0.6
+            adapt_estimate = perf * REG_ADAPT_COST_PER_POINT * share
+        have = banked
+        target = adapt_estimate + research_target
+    return {
+        "major": major,
+        "adapt_estimate": round(adapt_estimate, 2),
+        "research_target": round(research_target, 2),
+        "target": round(target, 2),
+        "have": round(have, 2),
+        "still_needed": round(max(0.0, target - have), 2),
+    }
+
+
+def bot_reg_protected(career, team, plan=None):
+    """v0.9.5 items 2-3: how much of the bot's money is protected
+    for reg preparation right now — the savings ramp: the bot aims
+    to have banked target x progress^ramp_exp by this round, where
+    progress runs 0 at round 1 to 1 at season end. Save-for-future
+    bots ramp early (low exponent); invest-now bots ramp late."""
+    plan = plan or bot_reg_plan(career, team)
+    params = trait_params(team)
+    if career.get("phase") == "winter_break":
+        progress = 1.0
+    else:
+        n = season_length(career)
+        progress = max(0.0, min(1.0, (career.get("round", 1) - 1) / n))
+    saved_target = plan["target"] * (progress ** params["ramp_exp"])
+    return max(0.0, saved_target - plan["have"])
+
+
 def ai_act(career, team, rng=None):
     """One AI turn for a round, from Main.py's AI block.
 
     Spends the remainder after salaries on research, develops when the
     banked research is large enough, sets tuning from results, and puts a
     share into reg research. Uses money / points / position only.
+    v0.9.5: reg preparation comes first once regs are open (adapt
+    fully, then research toward the trait-scaled target), and
+    current-car research spends only what is left after the reg
+    savings ramp — bots no longer drift into a reg change broke.
     """
     rng = rng or random
     if team["money"] is None:
@@ -5107,10 +5510,36 @@ def ai_act(career, team, rng=None):
     # decision point). Bots keep the ~40% season-plan gate.
     bot_academy_step(career, team, rng=rng, salaries=salaries,
                      charges=charges, plan_gated=True)
-    if temp_funds >= 10:
-        round_funds = (temp_funds - 1) * (rng.random() * 0.35 + 0.2)
+    # v0.9.5 items 2-3: regulation preparation. Once regs are open
+    # it is spent FIRST (the floor: adapt fully — under-adaptation
+    # also costs reliability at the rollover — then research toward
+    # the trait-scaled target). Current-car research below spends
+    # only the funds left after the reg savings ramp.
+    params = trait_params(team)
+    if reg_open_for(career, team) and not in_debt:
+        plan = bot_reg_plan(career, team)
+        avail = team["money"] - salaries - charges - 1
+        unadapted = float(team.get("reg_unadapted") or 0.0)
+        if unadapted > 0 and avail > 0:
+            points = min(unadapted, avail / REG_ADAPT_COST_PER_POINT)
+            if points > 0:
+                do_reg_adapt(career, team["id"], points=points)
+        if float(team.get("reg_unadapted") or 0.0) <= 0:
+            want = plan["research_target"] - float(team.get("reg_research") or 0.0)
+            if want > 0:
+                avail = team["money"] - salaries - charges - 1
+                spend = min(want, max(0.0, avail) * params["research_share"])
+                if spend > 0.05:
+                    do_reg_research(career, team["id"], round(spend, 2))
+    plan = bot_reg_plan(career, team)
+    protected = bot_reg_protected(career, team, plan)
+    spendable = max(0.0, team["money"] - salaries - charges - protected)
+    if spendable >= 10:
+        round_funds = (spendable - 1) * (rng.random() * 0.35 + 0.2)
     else:
-        round_funds = (temp_funds - 1) * (rng.random() * 0.35)
+        round_funds = (spendable - 1) * (rng.random() * 0.35)
+    round_funds *= params["current_mult"]
+    round_funds = min(round_funds, spendable)
     if round_funds > 0.5:
         # v0.4: the T&R research bonus applies to bots too — each
         # T&R driver adds +25% to the research POOL gained, for the
@@ -5150,22 +5579,9 @@ def ai_act(career, team, rng=None):
             team["tuning"] = 0
     else:
         team["tuning"] = 0
-    # v0.4 bot parity: regulation research from round 7 onward.
-    # Adapt first (the unadapted part of the car), then research once
-    # fully adapted. Bots spend a modest share of what is left over
-    # after salaries — the same share the old code spent on reg
-    # research, now routed through the adaptation model.
-    if reg_open_for(career, team) and temp_funds > 5 \
-            and team["money"] > salaries + 1:
-        budget = round(min(0.10 * temp_funds, team["money"] - salaries - 1), 2)
-        unadapted = float(team.get("reg_unadapted") or 0.0)
-        if unadapted > 0 and budget > 0:
-            points = min(unadapted, budget / REG_ADAPT_COST_PER_POINT)
-            ok, _why = do_reg_adapt(career, team["id"], points=points)
-            if ok:
-                budget = round(budget - points * REG_ADAPT_COST_PER_POINT, 2)
-        if budget > 0 and float(team.get("reg_unadapted") or 0.0) <= 0:
-            do_reg_research(career, team["id"], budget)
+    # v0.9.5: regulation preparation moved above (spent before
+    # current-car research, with the savings ramp protecting the
+    # reg budget through the season).
 
 
 def _rep_weighted_pick(candidates, rng=None):
@@ -5223,7 +5639,7 @@ def bot_post_race(career, rng=None):
     AI teams only, not to disconnected humans' teams. Every action is
     logged in the Transfers log (History & Rumours)."""
     rng = rng or random
-    if career.get("round", 1) < 6 or career.get("round", 1) >= SEASON_LENGTH - 1:
+    if career.get("round", 1) < 6 or career.get("round", 1) >= season_length(career) - 1:
         return
     for team in career["teams"]:
         if not team["is_ai"]:
@@ -5395,7 +5811,7 @@ def roll_illness(career, rng=None):
             if rng.random() >= ILLNESS_CHANCE:
                 continue
             duration = rng.randint(ILLNESS_MIN_ROUNDS, ILLNESS_MAX_ROUNDS)
-            last = min(career["round"] + duration - 1, SEASON_LENGTH)
+            last = min(career["round"] + duration - 1, season_length(career))
             d["ill_until_round"] = last
             d["ill_label"] = rng.choice(["ill", "injured"])
             d["ill_seat"] = seat
@@ -5673,6 +6089,116 @@ def host_skip_results(career, player_id, is_host, rng=None):
     return True, advanced, "Host skipped the vote — moving on."
 
 
+# ---------------------------------------------------------------------------
+# v0.9.5 item 9: the calendar-length vote. At the start of round
+# floor(N/2) teams vote on next season's length; results are
+# released at round floor(N/2)+1 (the same round regulation
+# research opens). Only submitted votes count; plurality wins; a
+# tie for first keeps the current length.
+# ---------------------------------------------------------------------------
+
+def bot_calendar_vote(career, team, rng):
+    """A bot's calendar vote: drawn toward a 16-round season with
+    RNG influence. Each option's weight falls off with its distance
+    from 16; the bot picks by weight."""
+    n = season_length(career)
+    options = calendar_vote_options(n)
+    weights = []
+    for delta in options:
+        length = n + delta
+        weights.append(2.718281828 ** (-abs(length - 16) / 3.0))
+    total = sum(weights)
+    roll = rng.random() * total
+    acc = 0.0
+    for delta, w in zip(options, weights):
+        acc += w
+        if roll <= acc:
+            return delta
+    return options[-1]
+
+
+def open_calendar_vote(career, rng=None):
+    """Open this season's calendar vote (bots vote immediately;
+    humans vote during the round). Idempotent per season."""
+    rng = rng or random
+    vote = career.get("calendar_vote")
+    if vote and vote.get("year") == career.get("year"):
+        return vote
+    n = season_length(career)
+    vote = {
+        "year": career.get("year"),
+        "options": calendar_vote_options(n),
+        "votes": {},
+        "resolved": False,
+        "result_delta": None,
+        "counts": None,
+    }
+    for team in career["teams"]:
+        if team.get("is_ai") or not team.get("owner_player_id"):
+            vote["votes"][team["id"]] = bot_calendar_vote(career, team, rng)
+    career["calendar_vote"] = vote
+    return vote
+
+
+def cast_calendar_vote(career, team_id, delta):
+    """A human team casts (or changes) its calendar vote while the
+    poll is open. Returns (ok, message)."""
+    vote = career.get("calendar_vote")
+    if not vote or vote.get("year") != career.get("year") or vote.get("resolved"):
+        return False, "The calendar vote is not open."
+    team = get_team(career, team_id)
+    if not team:
+        return False, "No such team."
+    try:
+        delta = int(delta)
+    except (TypeError, ValueError):
+        return False, "Vote must be one of the listed options."
+    if delta not in vote.get("options", []):
+        return False, "Vote must be one of the listed options."
+    vote.setdefault("votes", {})[team_id] = delta
+    length = season_length(career) + delta
+    return True, f"Vote cast: a {length}-round season next year ✓"
+
+
+def resolve_calendar_vote(career):
+    """Tally the calendar vote: plurality of submitted votes wins; a
+    tie for first (or no votes) keeps the current length. Sets
+    next_season_length and posts the result to Media."""
+    vote = career.get("calendar_vote")
+    if not vote or vote.get("resolved"):
+        return
+    n = season_length(career)
+    counts = {str(d): 0 for d in vote.get("options", [])}
+    for delta in (vote.get("votes") or {}).values():
+        if str(delta) in counts:
+            counts[str(delta)] += 1
+    best = max(counts.values()) if counts else 0
+    winners = [int(d) for d, c in counts.items() if c == best and best > 0]
+    result_delta = winners[0] if len(winners) == 1 else 0
+    vote["resolved"] = True
+    vote["result_delta"] = result_delta
+    vote["counts"] = counts
+    career["next_season_length"] = n + result_delta
+    tally = ", ".join(
+        f"{n + int(d)} rounds: {c}" for d, c in sorted(counts.items(),
+                                                       key=lambda kv: int(kv[0])))
+    add_media_entry(career,
+                    f"Calendar poll result: the {career['year'] + 1} season "
+                    f"will run {n + result_delta} rounds ({tally}).",
+                    kind="news")
+
+
+def tick_relation_cooldowns(career):
+    """v0.9.5 item 4: one round passes for supply-offer rejection
+    cooldowns (race rounds and winter-break rounds both count)."""
+    cds = career.get("relation_cooldowns") or {}
+    for key in list(cds):
+        cds[key] = int(cds[key]) - 1
+        if cds[key] <= 0:
+            del cds[key]
+    career["relation_cooldowns"] = cds
+
+
 def complete_race_weekend(career, rng=None):
     """After the race-results vote: next round, or season end.
     v0.6.6: the just-finished race counts as a round for pending
@@ -5680,20 +6206,26 @@ def complete_race_weekend(career, rng=None):
     _tick_relation_notices(career)
     # v0.8.0: a finished round also ticks the secret-meeting cooldowns.
     tick_meeting_cooldowns(career)
+    # v0.9.5 item 4: and the supply-offer rejection cooldowns.
+    tick_relation_cooldowns(career)
     career["advanced"] = []
     career["results_vote"] = []
     career["results_stage"] = None
-    if career["round"] >= SEASON_LENGTH:
+    if career["round"] >= season_length(career):
         end_of_season(career, rng=rng)
     else:
         career["round"] += 1
         career["phase"] = "round"
         set_circuit_for_round(career)
-        # v0.4: regulation research opens at the start of round 7 —
-        # initialise every team's adaptation state from the car perf
-        # at round 7 (before any round-7 research or development).
-        if career["round"] == REG_OPENS_ROUND:
-            init_reg_state(career)
+        # v0.9.5 item 9: the calendar vote opens at the start of
+        # round floor(N/2); its result is released (and regulation
+        # research opens) at round floor(N/2)+1.
+        if career["round"] >= vote_open_round(career):
+            open_calendar_vote(career, rng=rng)
+        if career["round"] >= reg_open_round(career):
+            resolve_calendar_vote(career)
+            if not any(t.get("reg_pending") for t in career["teams"]):
+                init_reg_state(career)
         # v0.7.1: a new round opens — bring back drivers whose
         # illness has run its course, then roll illness for the
         # round about to be raced.
@@ -5948,9 +6480,9 @@ def detect_championship_clinch(career):
             race_pts[r["driver_id"]] = pts
         if r.get("team_id"):
             team_race_pts[r["team_id"]] = team_race_pts.get(r["team_id"], 0) + pts
-    rounds_left_after = SEASON_LENGTH - career["round"]
+    rounds_left_after = season_length(career) - career["round"]
     rounds_left_before = rounds_left_after + 1
-    is_final = career["round"] >= SEASON_LENGTH
+    is_final = career["round"] >= season_length(career)
 
     def _clinch(order, now_pts, pre_pts, max_per_race):
         """order: ids in post-race standing order. Returns the
@@ -6322,6 +6854,15 @@ def end_of_season(career, rng=None):
         d["f1_best_finish_round"] = None
         # v0.7.5: a retired driver's toggle is spent.
         d["retire_at_season_end"] = False
+    # v0.9.5: retirees outside the main ageing loop below (T&R,
+    # free-agent and F2 retirees — their status is already
+    # "retired", so the free/F2/T&R loops all skip them) age here,
+    # so every retired driver shows their post-rollover age (the
+    # v0.7.5 convention the winter-break screen relies on).
+    main_ids = {x["id"] for x in drivers}
+    for d in retired:
+        if d["id"] not in main_ids:
+            d["age"] += 1
     # Ageing (v0.4.2: table-driven grow_rating, replacing DSUS),
     # salary recalc, contracts tick down, points reset.
     for i, d in enumerate(drivers):
@@ -6485,13 +7026,24 @@ def end_of_season(career, rng=None):
     career["season_index"] += 1
     career["next_reg_year"] = new_year + 1
     career["next_reg_kind"] = "Major" if (new_year + 1) % 4 == 2 else "Minor"
-    career["round"] = SEASON_LENGTH
+    career["round"] = season_length(career)
+    # v0.9.5 item 3: while the Team Traits toggle is OFF, the game
+    # reshuffles bot traits at the rollover (1-3 changes across the
+    # grid). While ON, only the player changes them (in cheats).
+    if not career.get("team_traits_custom"):
+        auto_change_traits(career, rng=rng)
     # Winter break: 3 rounds of offers (feature 6). Round 1 starts
     # now — bot offers for round 1 are generated when the round opens.
     career["wb_round"] = 1
     career["wb_offers"] = {}
     career["wb_ready"] = []
     career["wb_done"] = False
+    # v0.9.5 item 6: fresh approach state for the break.
+    career["wb_phase"] = "approaches"
+    career["wb_acceptances"] = {}
+    career["wb_picks"] = {}
+    career["wb_approach_paid"] = {}
+    career["wb_last_results"] = []
     if career["season_index"] >= MAX_SEASONS:
         career["phase"] = "finished"
     else:
@@ -6655,7 +7207,7 @@ def season_snapshot(season, career=None):
 def winter_break_recap(career):
     """v0.7.0: the 'Season {year} in review' panel for the top of
     the winter-break screen — Top 8 drivers and Top 5 constructors
-    from the last_season snapshot, plus the 12 round winners from
+    from the last_season snapshot, plus the round winners from
     race_history for the season just finished (winner = race pos 1;
     a 'DNF' pos is a string and can never equal 1, so it is simply
     never the winner). Returns empty lists when there is no
@@ -6793,12 +7345,18 @@ def get_season_detail(career, year):
 
 
 def start_winter_break_round(career, rng=None):
-    """Open a winter-break round: bot teams make their offers for
-    this round (one round at a time, like humans — no more
+    """Open a winter-break round: bot teams make their approaches
+    for this round (one round at a time, like humans — no more
     insta-signing the best drivers), and bot teams do last-minute
     regulation R&D (adapt, then research) while the change is
-    pending. Human offers are submitted by the players themselves."""
+    pending. Human approaches are submitted by the players
+    themselves. v0.9.5 item 6: each round starts in the
+    "approaches" phase with fresh approach costs."""
     rng = rng or random
+    career["wb_phase"] = "approaches"
+    career["wb_acceptances"] = {}
+    career["wb_picks"] = {}
+    career["wb_approach_paid"] = {}
     # v0.9.0 (13/14): the grid changes FIRST — a cheats-forced join /
     # leave queued for this break, and the bot teams' leaving rolls
     # (spread evenly across the three WB rounds) — so a team that
@@ -6828,104 +7386,110 @@ def _bot_offer_bribe(career, team, pick):
     return want
 
 
+def wb_is_resign(career, team_id, d):
+    """v0.9.5 item 6: an approach to re-sign the team's own expired
+    driver (a free agent whose last team is this one). Re-sign
+    approaches do not count toward the exponential approach cost."""
+    return (d is not None and d.get("status") == "free"
+            and d.get("last_team_id") == team_id)
+
+
+def _wb_countable(approaches, career, team_id):
+    """How many of a team's approaches count toward the approach
+    cost (re-signs are free)."""
+    n = 0
+    for off in approaches or []:
+        d = get_driver(career, off.get("driver_id"))
+        if not wb_is_resign(career, team_id, d):
+            n += 1
+    return n
+
+
 def bot_winter_offers(career, team, rng=None):
-    """v0.4 bot parity: a bot team's winter-break offers for one
-    round — up to 3 offers (max 2 main, max 1 T&R), from the best
-    available drivers by reputation. A team with an empty main seat
-    MUST offer (main-seat offers are mandatory then); a full team
-    may still offer to poach or to improve. T&R offers prefer young,
-    cheap talent. Offers are stored in career["wb_offers"] by team
-    id, in the order the team made them (main seats first)."""
+    """v0.4 bot parity, v0.9.5 item 6: a bot team's winter-break
+    APPROACHES for one round. No fixed cap — the exponential
+    approach cost is the limit, and bots are cost-aware: they
+    approach their top candidates (two per empty seat, so a refusal
+    still leaves an option) while the marginal cost stays inside a
+    budget scaled to their bank. Approaches target EMPTY seats
+    only (winter-break signings fill empty seats — the old
+    full-lineup "improvement offer" never signed anyone under the
+    old resolution and is gone). Bots cannot hold secret meetings,
+    so they approach free agents / F2 drivers only (never a
+    contracted driver or another team's academy junior)."""
     rng = rng or random
-    offers = []
-    # v0.8.0: bots cannot hold secret meetings, so they cannot poach
-    # another team's academy junior (a meeting gates every poach) —
-    # academy juniors of other teams are out of the bot pool.
     pool = [d for d in career["drivers"]
             if d["status"] in ("free", "f2")
             and not (d.get("academy_team_id")
                      and d["academy_team_id"] != team["id"])]
-    # Main seats: offer for each empty seat, best available first.
-    # A bot with a full lineup may still try to poach one better
-    # driver for its weaker seat — only if it can afford the break
-    # fee of the driver it would replace.
+    pool.sort(key=lambda d: (-d["rep"], d["salary"], d["name"]))
+    # A junior team prefers a WANTED driver (cash bounty): rank
+    # wanted drivers first, then by reputation.
+    wanted_ids = {w["driver_id"] for w in (team.get("wanted") or [])}
+    pool.sort(key=lambda d: (0 if d["id"] in wanted_ids else 1,
+                             -d["rep"], d["salary"], d["name"]))
+    wish = []  # (driver, target, seat) in approach order
     seats = empty_seats(career, team)
-    if not seats:
-        # Full lineup: consider one poach/improvement offer for the
-        # weaker main driver, only when a clearly better driver is
-        # available and the team can afford both break fees.
-        drivers = team_drivers(career, team)
-        if drivers and pool:
-            weakest = min(drivers, key=lambda d: d["rep"])
-            best = max(pool, key=lambda d: d["rep"])
-            if best["rep"] > weakest["rep"] + 0.5:
-                seat = 1 if team["driver1_id"] == weakest["id"] else 2
-                quote = sign_cost(career, team["id"], best["id"], ("seat", seat))
-                if quote and quote["affordable"]:
-                    seats = [seat]
-    for seat in seats[:2]:
-        if not pool:
-            break
-        pool.sort(key=lambda d: (-d["rep"], d["salary"], d["name"]))
-        pick = pool[0]
-        # v0.6: a junior team prefers a WANTED driver when offering
-        # (the reward is a cash bounty — see _wanted_pick).
-        wanted = _wanted_pick(career, team, pool)
-        if wanted is not None:
-            pick = wanted
-        quote = sign_cost(career, team["id"], pick["id"], ("seat", seat))
-        if quote is None or not quote["affordable"]:
-            # The best candidate is unaffordable (break fee): try the
-            # next-cheapest available driver instead.
-            affordable = [d for d in pool
-                          if (sign_cost(career, team["id"], d["id"], ("seat", seat)) or {})
-                          .get("affordable")]
-            if not affordable:
-                continue
-            pick = affordable[0]
-        offers.append({"driver_id": pick["id"], "target": "seat", "seat": seat,
-                       "years": ai_contract_years(pick, rng=rng),
-                       "bribe": _bot_offer_bribe(career, team, pick)})
-        pool.remove(pick)
-    # T&R: one offer, youngest cheapest available. v0.4.2: no hard
-    # cap any more — a bot may offer a 3rd (or further) T&R driver
-    # only when it has plenty of cash: its bank, after paying a full
-    # season of the fine the extra driver would add, must still be
-    # over $50M. v0.7.1: the fine counts FIT T&R drivers — an ill
-    # driver sitting in T&R while they recover does not count.
+    used = set()
+    for seat in seats:
+        cands = [d for d in pool if d["id"] not in used][:2]
+        for d in cands:
+            wish.append((d, "seat", seat))
+            used.add(d["id"])
+    # T&R: approach up to two young candidates (the bot picks one
+    # from the acceptances). v0.4.2 fine rule: a 3rd+ T&R driver
+    # only when the bank stays over $50M after a season of fines.
+    # v0.8.1: only ~40% of bot teams plan a T&R signing.
     trs = active_tr_drivers(career, team)
-    # v0.8.1: only ~40% of bot teams plan a T&R signing in a given
-    # season (see _ai_season_plan) — same plan as the mid-season
-    # signing, so a team that skipped T&R all season does not
-    # suddenly sign one in the winter break.
-    if pool and _ai_season_plan(career, team, "tr"):
-        young = [d for d in pool if d["age"] <= 25]
-        if young:
-            # v0.6: a junior team prefers a WANTED driver as a T&R
-            # signing too (same cash-bounty preference as above).
-            # v0.7.3: otherwise the pick is probability-weighted by
-            # reputation (see _rep_weighted_pick) — bots prefer the
-            # high-rep / top-of-F2 drivers, not the cheapest
-            # youngster.
-            pick = _wanted_pick(career, team, young) \
-                or _rep_weighted_pick(young, rng=rng)
-            fine_after = extra_driver_fine(len(trs) + 1, TR_FINE_FREE_COUNT)
-            affordable = (len(trs) < TR_FINE_FREE_COUNT
-                          or team["money"] - 12 * fine_after > 50)
-            if affordable:
-                quote = sign_cost(career, team["id"], pick["id"], ("tr", None))
-                if quote and quote["affordable"]:
-                    offers.append({"driver_id": pick["id"], "target": "tr", "seat": None,
-                                   "years": ai_contract_years(pick, rng=rng),
-                                   "bribe": _bot_offer_bribe(career, team, pick)})
+    if _ai_season_plan(career, team, "tr"):
+        fine_after = extra_driver_fine(len(trs) + 1, TR_FINE_FREE_COUNT)
+        affordable = (len(trs) < TR_FINE_FREE_COUNT
+                      or team["money"] - rounds_per_season(career) * fine_after > 50)
+        if affordable:
+            young = [d for d in pool if d["age"] <= 25 and d["id"] not in used]
+            for d in young[:2]:
+                wish.append((d, "tr", None))
+                used.add(d["id"])
+    # Cost-aware trimming: keep approaches in wish order while the
+    # total approach cost stays inside the budget. A team with an
+    # empty seat always keeps at least its first approach.
+    budget = (max(1.0, team["money"] * 0.20) if seats
+              else max(0.5, team["money"] * 0.10))
+    offers = []
+    countable = 0
+    for d, target, seat in wish:
+        is_resign = wb_is_resign(career, team["id"], d)
+        if not is_resign:
+            new_total = approach_total_cost(countable + 1)
+            if new_total > budget and offers:
+                continue
+            if new_total > team["money"] and offers:
+                continue
+            countable += 1
+        offers.append({"driver_id": d["id"], "target": target,
+                       "seat": seat,
+                       "years": ai_contract_years(d, rng=rng),
+                       "bribe": _bot_offer_bribe(career, team, d)})
+    cost = approach_total_cost(countable)
+    # A bot taking over a team mid-round (a lobby kick) replaces
+    # approaches a human already paid for — refund that payment
+    # before charging the bot's own, so the team never pays twice.
+    refund = float((career.get("wb_approach_paid") or {}).get(team["id"], 0.0))
+    if refund > 0:
+        team["money"] = round(team["money"] + refund, 2)
+    if cost > 0:
+        team["money"] = round(team["money"] - cost, 2)
+    career.setdefault("wb_approach_paid", {})[team["id"]] = cost
     career.setdefault("wb_offers", {})[team["id"]] = offers
 
 
 def bot_winter_rd(career, team):
     """v0.4 bot parity: last-minute regulation R&D during the winter
     break. Adapt first (up to what the team can afford, keeping a
-    $1M buffer), then put a tenth of what is left into research once
-    fully adapted."""
+    $1M buffer), then research toward the trait-scaled target.
+    v0.9.5 items 2-3: the old "a tenth of the leftover" is gone —
+    bots finish adapting and put a meaningful share of what is
+    left into reg research (save-for-future bots most of all)."""
     if not team.get("reg_pending"):
         return
     if team["money"] is None:
@@ -6937,44 +7501,57 @@ def bot_winter_rd(career, team):
         if points > 0:
             do_reg_adapt(career, team["id"], points=points)
     if float(team.get("reg_unadapted") or 0.0) <= 0:
+        plan = bot_reg_plan(career, team)
+        want = plan["research_target"] - float(team.get("reg_research") or 0.0)
         leftover = max(0.0, team["money"] - 1.0)
-        if leftover > 5:
-            do_reg_research(career, team["id"], round(leftover * 0.10, 2))
+        if want > 0 and leftover > 0:
+            spend = min(want, leftover * trait_params(team)["research_share"])
+            if spend > 0.05:
+                do_reg_research(career, team["id"], round(spend, 2))
 
 
 def submit_winter_offers(career, team_id, offers):
-    """A human team submits its offers for the current winter-break
-    round. offers is a list of {driver_id, target: 'seat'|'tr',
-    seat: 1|2|null, years: 1-4, bribe?: $M}. At most 3 offers, at
-    most 2 for main seats, at most 1 for a T&R slot. A team with an
-    empty main seat MUST include at least one main-seat offer.
-    v0.8.0: each offer may carry an optional bribe — an upfront
-    signing cost paid to the driver if they sign (see bribe_want).
-    A bribe must be >= 0 and the round's bribes together must fit
-    the team's money. Returns (ok, message)."""
+    """A human team submits its APPROACHES for the current
+    winter-break round (v0.9.5 item 6). offers is a list of
+    {driver_id, target: 'seat'|'tr', seat: 1|2|null, years: 1-4,
+    bribe?: $M}. There is no limit on the number of approaches —
+    instead they cost money: the total for n countable approaches
+    in a round is $0.5M x 2^(n-1), charged incrementally (re-signs
+    of the team's own expired drivers are free; re-submitting
+    re-prices the round's approaches, refunding removals).
+    Approaches target EMPTY main seats only. Poaching a contracted
+    driver (or another team's academy junior) needs an agreed
+    secret meeting for that target, exactly like mid-season. A
+    team with an empty main seat MUST include at least one
+    main-seat approach. Returns (ok, message)."""
     team = get_team(career, team_id)
     if not team:
         return False, "No such team."
     if career.get("phase") != "winter_break":
         return False, "Not in winter break."
+    if career.get("wb_phase") == "picking":
+        return False, ("Approaches are closed for this round — the "
+                       "drivers have responded. Pick from your acceptances.")
     if not isinstance(offers, list):
-        return False, "Offers must be a list."
-    if len(offers) > 3:
-        return False, "At most 3 offers per round."
-    seats_seen = []
-    tr_seen = 0
+        return False, "Approaches must be a list."
     seen_drivers = set()
     cleaned = []
     total_bribe = 0.0
     total_poach = 0.0
+    seat_approaches = 0
     for off in offers:
         if not isinstance(off, dict):
-            return False, "Each offer needs a driver and a target."
+            return False, "Each approach needs a driver and a target."
         d = get_driver(career, off.get("driver_id"))
-        if not d or d["status"] not in ("free", "f2"):
-            return False, "That driver is not available for offers."
+        if not d or d["status"] not in ("free", "f2", "f1", "tr"):
+            return False, "That driver is not available for approaches."
+        if d.get("ill_until_round"):
+            return False, (f"{d['name']} is {d.get('ill_label') or 'ill'} and "
+                           f"cannot be approached while they recover.")
+        if d["status"] in ("f1", "tr") and d.get("team_id") == team["id"]:
+            return False, f"{d['name']} already races for your team."
         if d["id"] in seen_drivers:
-            return False, f"{d['name']} already has an offer from you this round."
+            return False, f"{d['name']} already has an approach from you this round."
         seen_drivers.add(d["id"])
         try:
             years = int(off.get("years", 2))
@@ -6982,8 +7559,8 @@ def submit_winter_offers(career, team_id, offers):
             return False, "Contract length must be 1–4 years."
         if not 1 <= years <= 4:
             return False, "Contract length must be 1–4 years."
-        # v0.8.0: the optional bribe on an offer — an upfront signing
-        # cost, paid only if the driver signs with this team.
+        # v0.8.0: the optional bribe on an approach — an upfront
+        # signing cost, paid only if the driver signs with this team.
         try:
             bribe = float(off.get("bribe") or 0.0)
         except (TypeError, ValueError):
@@ -6991,86 +7568,104 @@ def submit_winter_offers(career, team_id, offers):
         if bribe < 0:
             return False, "The bribe cannot be negative."
         total_bribe += bribe
-        if total_bribe > team["money"]:
-            return False, (f"Not enough money for ${total_bribe:.2f}M of "
-                           f"bribes — you have ${team['money']:.2f}M.")
-        # v0.8.0: poaching an academy junior of another team needs
-        # an agreed secret meeting for that target — the winter
-        # break is the only window where academy juniors can be
-        # poached, and the meeting gates it like a mid-season
-        # poach. The poach fee + the meeting's bribe must fit the
-        # team's money alongside this round's offer bribes.
-        if is_poach(career, team_id, d):
-            tgt = None
-            if off.get("target") == "seat" and off.get("seat") in (1, 2):
-                tgt = ("seat", off.get("seat"))
-            elif off.get("target") == "tr":
-                tgt = ("tr", None)
-            if tgt is not None:
-                meeting = agreed_meeting(career, team_id, d["id"], tgt)
-                if meeting is None:
-                    return False, (f"You need a secret meeting with {d['name']} "
-                                   f"before you can offer them — request one "
-                                   f"from the Driver Market.")
-                q = sign_cost(career, team_id, d["id"], tgt)
-                meeting_bribe = float(meeting.get("bribe") or 0.0)
-                poach_fee = (q or {}).get("poach_fee", 0.0)
-                if (total_bribe + total_poach + poach_fee + meeting_bribe
-                        > team["money"]):
-                    return False, (f"Not enough money to poach {d['name']} — "
-                                   f"the poach fee (${poach_fee:.2f}M) + the "
-                                   f"meeting bribe (${meeting_bribe:.2f}M) + "
-                                   f"this round's offer bribes "
-                                   f"(${total_bribe:.2f}M) exceed your "
-                                   f"${team['money']:.2f}M.")
-                total_poach += poach_fee + meeting_bribe
         target = off.get("target")
         if target == "seat":
             seat = off.get("seat")
             if seat not in (1, 2):
-                return False, "A main-seat offer needs seat 1 or 2."
-            if seat in seats_seen:
-                return False, f"Seat {seat} already has an offer this round."
-            seats_seen.append(seat)
-            cleaned.append({"driver_id": d["id"], "target": "seat",
-                            "seat": seat, "years": years, "bribe": bribe})
+                return False, "A main-seat approach needs seat 1 or 2."
+            # Winter-break signings fill empty seats (the established
+            # rule) — an approach to an occupied seat cannot sign.
+            slot = "driver1_id" if seat == 1 else "driver2_id"
+            if team[slot]:
+                occupant = get_driver(career, team[slot])
+                return False, (f"Seat {seat} is occupied by "
+                               f"{occupant['name'] if occupant else 'a driver'} "
+                               f"— winter-break signings fill empty seats. "
+                               f"Approach drivers for your empty seat, or "
+                               f"for a T&R slot.")
+            seat_approaches += 1
+            tgt = ("seat", seat)
         elif target == "tr":
-            if tr_seen >= 1:
-                return False, "At most one T&R offer per round."
-            tr_seen += 1
-            cleaned.append({"driver_id": d["id"], "target": "tr",
-                            "seat": None, "years": years, "bribe": bribe})
+            seat = None
+            tgt = ("tr", None)
         else:
-            return False, "An offer must target a main seat or a T&R slot."
-    if empty_seats(career, team) and not seats_seen:
-        return False, "Your lineup is not full — offer at least one driver a main seat."
+            return False, "An approach must target a main seat or a T&R slot."
+        # v0.9.5 item 6: poaching a contracted driver (or another
+        # team's academy junior) needs an agreed secret meeting for
+        # that target, exactly like mid-season. The poach fee + the
+        # meeting's bribe must fit the team's money alongside this
+        # round's bribes and approach cost (checked below).
+        if is_poach(career, team_id, d):
+            meeting = agreed_meeting(career, team_id, d["id"], tgt)
+            if meeting is None:
+                return False, (f"You need a secret meeting with {d['name']} "
+                               f"before you can approach them — request one "
+                               f"from the Driver Market.")
+            q = sign_cost(career, team_id, d["id"], tgt)
+            meeting_bribe = float(meeting.get("bribe") or 0.0)
+            poach_fee = (q or {}).get("poach_fee", 0.0)
+            total_poach += poach_fee + meeting_bribe
+        cleaned.append({"driver_id": d["id"], "target": target,
+                        "seat": seat, "years": years, "bribe": bribe})
+    if empty_seats(career, team) and not seat_approaches:
+        return False, "Your lineup is not full — approach at least one driver for a main seat."
+    # v0.9.5 item 6: the exponential approach cost. Re-submitting
+    # re-prices the round (removals refund); the bribes + poach fees
+    # must still fit after the approach cost is paid.
+    countable = _wb_countable(cleaned, career, team["id"])
+    new_paid = approach_total_cost(countable)
+    paid_so_far = float((career.get("wb_approach_paid") or {}).get(team["id"], 0.0))
+    delta = round(new_paid - paid_so_far, 2)
+    if team["money"] - delta < total_bribe + total_poach:
+        return False, (f"Not enough money — the approach cost "
+                       f"(${new_paid:.2f}M for {countable} approach"
+                       f"{'es' if countable != 1 else ''}) plus "
+                       f"${total_bribe + total_poach:.2f}M of bribes/fees "
+                       f"exceeds your ${team['money'] + paid_so_far:.2f}M.")
+    if delta:
+        team["money"] = round(team["money"] - delta, 2)
+    career.setdefault("wb_approach_paid", {})[team["id"]] = new_paid
     career.setdefault("wb_offers", {})[team["id"]] = cleaned
-    return True, f"Offers submitted ({len(cleaned)}) ✓"
+    return True, (f"Approaches submitted ({len(cleaned)}) — approach "
+                  f"cost ${new_paid:.2f}M ✓")
 
 
 def winter_next(career, team_id, rng=None):
-    """A team hits NEXT for the current winter-break round. When
-    every team (human and bot) has hit NEXT, the round's offers
-    resolve and the next round opens (or the break ends after round
-    3). Returns (ok, advanced, message)."""
+    """A team hits NEXT for the current winter-break round.
+    v0.9.5 item 6: each round has two phases. In the APPROACHES
+    phase, NEXT locks the approaches; when every human is ready
+    the drivers respond (acceptances) and the round moves to the
+    PICKING phase. In the picking phase, NEXT confirms the team's
+    picks; when every human is ready the signings resolve and the
+    next round opens (or the break ends after round 3).
+    Returns (ok, advanced, message)."""
     team = get_team(career, team_id)
     if not team:
         return False, False, "No such team."
     if career.get("phase") != "winter_break":
         return False, False, "Not in winter break."
-    if empty_seats(career, team):
+    picking = career.get("wb_phase") == "picking"
+    if not picking and empty_seats(career, team):
         mine = (career.get("wb_offers") or {}).get(team["id"]) or []
         if not any(o.get("target") == "seat" for o in mine):
-            return False, False, "Your lineup is not full — offer at least one driver a main seat."
+            return False, False, "Your lineup is not full — approach at least one driver for a main seat."
     if team["id"] not in (career.get("wb_ready") or []):
         career.setdefault("wb_ready", []).append(team["id"])
-    # Only human teams need to hit NEXT — bot teams' offers are
-    # already submitted when the round opens (start_winter_break_round).
+    # Only human teams need to hit NEXT — bot teams act when the
+    # round opens / when acceptances are computed.
     human_ids = [t["id"] for t in human_teams(career)]
     if not all(tid in (career.get("wb_ready") or []) for tid in human_ids):
         n = len([tid for tid in (career.get("wb_ready") or []) if tid in human_ids])
         return True, False, f"Winter break: waiting for the other teams ({n}/{len(human_ids)}) ✓"
-    # Everyone is ready: resolve this round.
+    if not picking:
+        # Approaches locked: drivers respond, bots pick, and the
+        # round moves to the picking phase.
+        compute_wb_acceptances(career, rng=rng)
+        career["wb_phase"] = "picking"
+        career["wb_ready"] = []
+        return True, False, ("The drivers have responded — pick from "
+                             "your acceptances, then hit NEXT.")
+    # Picking confirmed: resolve the round's signings.
     resolve_winter_break_round(career, rng=rng)
     # v0.6.6: a resolved winter-break round counts as a round for
     # pending contract-break notices — the tick happens here, once
@@ -7078,8 +7673,10 @@ def winter_next(career, team_id, rng=None):
     # starts).
     _tick_relation_notices(career)
     # v0.8.0: a winter-break round counts as a round for the
-    # secret-meeting cooldowns too.
+    # secret-meeting cooldowns too. v0.9.5 item 4: and for the
+    # supply-offer rejection cooldowns.
     tick_meeting_cooldowns(career)
+    tick_relation_cooldowns(career)
     if career.get("wb_round", 1) >= WINTER_BREAK_ROUNDS:
         autofill_winter_break(career, rng=rng)
         career["wb_done"] = True
@@ -7087,28 +7684,45 @@ def winter_next(career, team_id, rng=None):
     career["wb_round"] = career.get("wb_round", 1) + 1
     career["wb_ready"] = []
     start_winter_break_round(career, rng=rng)
-    return True, True, f"Winter-break round {career['wb_round']} — make your offers."
+    return True, True, f"Winter-break round {career['wb_round']} — make your approaches."
 
 
-def _wb_offer_winners(career, offers_by_team, exclude=None):
-    """v0.4.2: for each driver with winter-break offers, the team
-    they sign with — the lowest EFFECTIVE constructors' position,
-    where an academy driver's own academy team counts as
-    ACADEMY_LOYALTY_BOOST (3) places higher. Ties go to the academy
-    team first, then to the better real constructors' position.
-    So a 5th-place academy team (effective 2nd, academy) beats a
-    2nd-place rival (effective 2nd, not academy) for its own junior,
-    and a 1st-place academy team always wins its junior. A driver
-    with no academy affiliation just goes to the best-placed team
-    that offered them. Returns {driver_id: team_id}.
-    v0.8.0: a bribe that meets the driver's want counts as one
-    constructors' place better (a sweetener that can flip a close
-    call). exclude is a set of (driver_id, team_id) pairs to skip —
-    used when a driver declines their old team's re-signing offer
-    and the next-best offer wins instead."""
+def wb_preference_score(career, d, team_id, off):
+    """v0.9.5 item 6: how much a driver prefers one team's approach
+    (higher = more preferred). Primarily the team's constructors'
+    standing (Matthew's rule), with team reputation and the
+    driver's happiness with the team as contributing factors —
+    plus the established bends: the rep quiet drop, the academy
+    loyalty boost, a bribe that meets the driver's want, main seat
+    over T&R, and a small pull toward longer contracts."""
     order = wb_constructors_order(career)
     pos = {tid: i + 1 for i, tid in enumerate(order)}
     fallback = len(order) + 1
+    team = get_team(career, team_id)
+    real = pos.get(team_id, fallback)
+    eff = real + wb_rep_drop(team_rep_of(team))
+    if d.get("academy_team_id") == team_id:
+        eff = max(1, eff - ACADEMY_LOYALTY_BOOST)
+    want = bribe_want_for(career, team_id, d)
+    if want > 0 and float((off or {}).get("bribe") or 0.0) >= want:
+        eff = max(1, eff - 1)
+    score = -float(eff)
+    if d.get("academy_team_id") == team_id:
+        # The academy-first tie-break (v0.4): at equal effective
+        # position the academy team wins its own junior.
+        score += 0.25
+    score += (happiness_with(d, team_id) - 3.0) * 0.5
+    score += (team_rep_of(team) - 50.0) * 0.01
+    score += 1.5 if (off or {}).get("target") == "seat" else -1.5
+    score += 0.05 * int((off or {}).get("years") or 2)
+    return score
+
+
+def _wb_offer_winners(career, offers_by_team, exclude=None):
+    """For each driver with winter-break approaches, the team the
+    driver most prefers (wb_preference_score — standings first,
+    then reputation and happiness). Returns {driver_id: team_id}.
+    exclude is a set of (driver_id, team_id) pairs to skip."""
     winners = {}
     exclude = exclude or set()
     for team_id, offers in (offers_by_team or {}).items():
@@ -7119,150 +7733,397 @@ def _wb_offer_winners(career, offers_by_team, exclude=None):
             d = get_driver(career, did)
             if not d:
                 continue
-            real = pos.get(team_id, fallback)
-            # v0.7.0: the QUIET DROP — a team with a low hidden
-            # reputation counts as a few constructors' places lower
-            # when a driver picks between offers (rep 50+ drops 0,
-            # 35 drops 1, 20 drops 2, 5 drops 3). The drop bends only
-            # this ranking: the stored constructors' order is never
-            # touched, and the academy loyalty boost still applies
-            # on top of the dropped position.
-            eff = real + wb_rep_drop(team_rep_of(get_team(career, team_id)))
-            is_academy_team = d.get("academy_team_id") == team_id
-            if is_academy_team:
-                eff = max(1, eff - ACADEMY_LOYALTY_BOOST)
-            # v0.8.0: a bribe that meets the driver's want counts as
-            # one place better (the driver weighs the sweetener).
-            want = bribe_want_for(career, team_id, d)
-            if want > 0 and float(off.get("bribe") or 0.0) >= want:
-                eff = max(1, eff - 1)
-            key = (eff, 0 if is_academy_team else 1, real)
-            if did not in winners or key < winners[did][0]:
-                winners[did] = (key, team_id)
-    return {did: tid for did, (_key, tid) in winners.items()}
+            score = wb_preference_score(career, d, team_id, off)
+            if did not in winners or score > winners[did][0]:
+                winners[did] = (score, team_id)
+    return {did: tid for did, (_score, tid) in winners.items()}
 
 
-def resolve_winter_break_round(career, rng=None):
-    """Resolve one winter-break round: process teams in last
-    season's final constructors' order (champion first); a driver
-    accepts the first offer they receive (from the best-placed team
-    offering them). A team's main-seat offers are processed before
-    its T&R offer. Signing is free (salary only); the break fee of
-    the driver being replaced is charged, as in sign_driver().
-    v0.4.2: academy loyalty — a driver with offers from their
-    academy team and from rivals signs with the academy team when
-    the boost puts it ahead (see _wb_offer_winners)."""
-    rng = rng or random
-    offers_by_team = career.get("wb_offers") or {}
-    winners = _wb_offer_winners(career, offers_by_team)
-    # v0.8.0: re-signing declines — an unhappy driver mostly turns
-    # down their old team's offer (70% unhappy, 90% very unhappy).
-    # A declined driver falls to the next-best offer (or stays free
-    # this round when nobody else offered). The roll happens once
-    # per driver per round, before the signings run; a decline is
-    # logged in Transfers and in Media.
-    for did, team_id in list(winners.items()):
-        d = get_driver(career, did)
-        if not d or d.get("last_team_id") != team_id:
-            continue  # not a re-sign — nothing to decline
-        lvl = rules_mod.happiness_level(happiness_with(d, team_id))
+def _wb_driver_acceptances(career, d, approaches, rng):
+    """v0.9.5 item 6: which teams a driver is willing to sign for.
+    approaches is [(team_id, approach)] for this driver. A driver
+    accepts approaches that are competitive with their best option
+    (within 8 preference points — roughly 8 constructors' places):
+    a driver keeps a midfield seat offer as a fallback while a top
+    team courts them, but refuses a backmarker's approach when the
+    front of the grid wants them. A driver with one approach
+    always accepts it. Two established
+    refusals still apply: an unhappy driver mostly turns down
+    their old team's re-sign approach (70% / 90%), and a contracted
+    driver will not move to a clearly worse situation than their
+    current one (the secret meeting got them talking; the move
+    still has to make sense)."""
+    # A poach approach without an agreed secret meeting never
+    # happened as far as the driver is concerned (submit refuses
+    # these; this also covers offers injected by old saves).
+    approaches = [(tid, off) for tid, off in approaches
+                  if not is_poach(career, tid, d)
+                  or agreed_meeting(career, tid, d["id"],
+                                    (off.get("target"),
+                                     off.get("seat")))]
+    scored = [(tid, off, wb_preference_score(career, d, tid, off))
+              for tid, off in approaches]
+    if not scored:
+        return set()
+    best = max(s for _tid, _off, s in scored)
+    accepted = {tid for tid, _off, s in scored
+                if s >= best - 8.0}
+    # Contracted drivers compare against staying put.
+    if d.get("status") in ("f1", "tr") and d.get("team_id"):
+        current_team = get_team(career, d["team_id"])
+        if current_team is not None:
+            stay_off = {"target": "seat" if d["status"] == "f1" else "tr",
+                        "years": d.get("contract_left") or 1, "bribe": 0.0}
+            stay = wb_preference_score(career, d, current_team["id"], stay_off)
+            accepted = {tid for tid in accepted
+                        if next(s for t2, _o, s in scored if t2 == tid)
+                        >= stay - 2.0}
+    # Re-sign declines (v0.8.0): unhappy drivers turn down their old
+    # team most of the time.
+    for tid in list(accepted):
+        if d.get("last_team_id") != tid:
+            continue
+        lvl = rules_mod.happiness_level(happiness_with(d, tid))
         if lvl >= 3:
             continue
         p = RESIGN_DECLINE_VERY_UNHAPPY if lvl == 1 \
             else RESIGN_DECLINE_UNHAPPY
         if rng.random() < p:
-            team = get_team(career, team_id)
+            accepted.discard(tid)
+            team = get_team(career, tid)
             team_name = team["name"] if team else "their old team"
-            log_transfer(career, 
-                f"{d['name']} turned down {team_name}'s offer")
+            log_transfer(career,
+                         f"{d['name']} turned down {team_name}'s approach")
             add_media_entry(
                 career,
                 f"{d['name']} has rejected a new deal at {team_name} — "
                 f"the driver is understood to be unhappy there.",
                 "transfer")
-            winners = _wb_offer_winners(
-                career, offers_by_team, exclude={(did, team_id)})
-    taken = set()
+    return accepted
+
+
+def compute_wb_acceptances(career, rng=None):
+    """v0.9.5 item 6: drivers respond to this round's approaches.
+    Fills career["wb_acceptances"] ({team_id: [accepted approach
+    entries]}) and pre-fills bot teams' picks (bots rank by
+    reputation). Human teams pick for themselves."""
+    rng = rng or random
+    offers_by_team = career.get("wb_offers") or {}
+    by_driver = {}
+    for team_id, offers in offers_by_team.items():
+        for off in offers:
+            by_driver.setdefault(off["driver_id"], []).append((team_id, off))
+    acceptances = {tid: [] for tid in offers_by_team}
+    for did, approaches in by_driver.items():
+        d = get_driver(career, did)
+        if not d:
+            continue
+        accepted = _wb_driver_acceptances(career, d, approaches, rng)
+        for team_id, off in approaches:
+            if team_id in accepted:
+                acceptances.setdefault(team_id, []).append(off)
+    career["wb_acceptances"] = acceptances
+    picks = {}
+    for team in career["teams"]:
+        if team.get("is_ai") or not team.get("owner_player_id"):
+            picks[team["id"]] = default_wb_picks(career, team["id"])
+    career["wb_picks"] = picks
+    return acceptances
+
+
+def default_wb_picks(career, team_id):
+    """A team's default ranking of its acceptances: main-seat
+    acceptances ranked by driver reputation (best first); T&R
+    acceptances likewise — bots take one T&R driver, humans
+    default to all they approached (they can trim in the picking
+    phase). Returns {seat1: [driver_ids], seat2: [...], tr: [...]}."""
+    team = get_team(career, team_id)
+    accepted = (career.get("wb_acceptances") or {}).get(team_id) or []
+
+    def _ranked(entries):
+        def key(off):
+            d = get_driver(career, off["driver_id"])
+            return (-(d.get("rep", 2.0) if d else 0.0),
+                    d["name"] if d else "")
+        return [o["driver_id"] for o in sorted(entries, key=key)]
+
+    seat1 = _ranked([o for o in accepted
+                     if o.get("target") == "seat" and o.get("seat") == 1])
+    seat2 = _ranked([o for o in accepted
+                     if o.get("target") == "seat" and o.get("seat") == 2])
+    tr = _ranked([o for o in accepted if o.get("target") == "tr"])
+    if team is not None and (team.get("is_ai")
+                             or not team.get("owner_player_id")):
+        tr = tr[:1]
+    return {"seat1": seat1, "seat2": seat2, "tr": tr}
+
+
+def submit_wb_picks(career, team_id, picks):
+    """v0.9.5 item 6: a human team ranks its acceptances for the
+    picking phase. picks is {seat1: [driver_ids best-first],
+    seat2: [...], tr: [...]} — every id must be one of the team's
+    acceptances for that slot. Returns (ok, message)."""
+    team = get_team(career, team_id)
+    if not team:
+        return False, "No such team."
+    if career.get("phase") != "winter_break" \
+            or career.get("wb_phase") != "picking":
+        return False, "Picking is not open right now."
+    if not isinstance(picks, dict):
+        return False, "Picks must be a ranking per slot."
+    accepted = (career.get("wb_acceptances") or {}).get(team_id) or []
+    allowed = {
+        "seat1": {o["driver_id"] for o in accepted
+                  if o.get("target") == "seat" and o.get("seat") == 1},
+        "seat2": {o["driver_id"] for o in accepted
+                  if o.get("target") == "seat" and o.get("seat") == 2},
+        "tr": {o["driver_id"] for o in accepted if o.get("target") == "tr"},
+    }
+    cleaned = {}
+    seen = set()
+    for slot in ("seat1", "seat2", "tr"):
+        ids = picks.get(slot) or []
+        if not isinstance(ids, list):
+            return False, "Picks must be a ranking per slot."
+        row = []
+        for did in ids:
+            if did not in allowed[slot]:
+                d = get_driver(career, did)
+                name = d["name"] if d else "That driver"
+                return False, f"{name} did not accept your approach for that slot."
+            if did in seen:
+                return False, "A driver can only be ranked once."
+            seen.add(did)
+            row.append(did)
+        cleaned[slot] = row
+    career.setdefault("wb_picks", {})[team_id] = cleaned
+    return True, "Picks saved ✓"
+
+
+def _wb_match_signings(career):
+    """v0.9.5 item 6: match teams' picks to drivers. Each slot
+    (seat 1, seat 2, each ranked T&R place) claims its top-ranked
+    remaining driver; a driver claimed by several slots keeps the
+    team they most prefer (wb_preference_score) and rejects the
+    rest, whose slots claim their next choice — deferred
+    acceptance, so a team whose first pick goes elsewhere falls
+    back to its next acceptance instead of losing the seat.
+    Returns [(team_id, approach)] — the signings to execute."""
+    offers_by_team = career.get("wb_offers") or {}
+    acceptances = career.get("wb_acceptances") or {}
+    picks_by_team = career.get("wb_picks") or {}
+
+    def approach_for(team_id, did):
+        for off in acceptances.get(team_id) or []:
+            if off["driver_id"] == did:
+                return off
+        return None
+
+    # Build the slots: (team_id, slot_key, ranked driver ids).
+    slots = []
     for team_id in wb_constructors_order(career):
         team = get_team(career, team_id)
         if not team:
             continue
-        mine = list(offers_by_team.get(team_id) or [])
-        # Main-seat offers first, then the T&R offer.
-        mine.sort(key=lambda o: 0 if o.get("target") == "seat" else 1)
-        for off in mine:
-            if off["driver_id"] in taken:
+        picks = picks_by_team.get(team_id)
+        if picks is None:
+            picks = default_wb_picks(career, team_id)
+        for seat in (1, 2):
+            slot = "driver1_id" if seat == 1 else "driver2_id"
+            if team[slot]:
+                continue  # occupied seats cannot be signed into
+            ranked = [did for did in (picks.get(f"seat{seat}") or [])
+                      if approach_for(team_id, did) is not None]
+            if ranked:
+                slots.append({"team_id": team_id, "kind": "seat",
+                              "seat": seat, "ranked": ranked, "next": 0,
+                              "claim": None})
+        for i, did in enumerate(picks.get("tr") or []):
+            if approach_for(team_id, did) is None:
                 continue
-            if winners.get(off["driver_id"]) != team_id:
-                continue  # another team wins this driver (loyalty / order)
-            d = get_driver(career, off["driver_id"])
-            if not d or d["status"] not in ("free", "f2"):
+            slots.append({"team_id": team_id, "kind": "tr", "seat": None,
+                          "ranked": [d2 for d2 in (picks.get("tr") or [])
+                                     if approach_for(team_id, d2) is not None],
+                          "next": i, "claim": None})
+    # Deferred acceptance.
+    held = {}  # driver_id -> slot index holding the claim
+    changed = True
+    while changed:
+        changed = False
+        for idx, slot in enumerate(slots):
+            if slot["claim"] is not None:
                 continue
-            # v0.8.0: a winter-break academy poach pays the academy
-            # poach fee + the meeting's bribe BEFORE signing (the
-            # seat break fee is charged inside sign_driver_wb, as
-            # usual). If the team can no longer afford them, the
-            # signing is skipped this round — like a signing refused
-            # for an unaffordable seat fee.
-            academy_team = None
-            meeting = None
-            if d.get("academy_team_id") and d["academy_team_id"] != team["id"]:
-                academy_team = get_team(career, d["academy_team_id"])
-                tgt = ("seat", off["seat"]) if off["target"] == "seat" else ("tr", None)
-                meeting = agreed_meeting(career, team["id"], d["id"], tgt)
-                q = sign_cost(career, team["id"], d["id"], tgt)
-                poach_fee = (q or {}).get("poach_fee", 0.0)
-                meeting_bribe = float((meeting or {}).get("bribe") or 0.0)
-                if team["money"] < poach_fee + meeting_bribe:
+            while slot["next"] < len(slot["ranked"]):
+                did = slot["ranked"][slot["next"]]
+                slot["next"] += 1
+                d = get_driver(career, did)
+                if not d:
                     continue
-                team["money"] = round(team["money"] - poach_fee - meeting_bribe, 2)
-            if off["target"] == "seat":
-                slot = "driver1_id" if off["seat"] == 1 else "driver2_id"
-                if team[slot]:
-                    continue  # seat already filled by an earlier offer
-                ok, _why = sign_driver_wb(career, team, d, off["seat"], off["years"])
-            else:
-                ok, _why = sign_tr_driver_wb(career, team, d, off["years"])
-            if ok:
-                taken.add(d["id"])
-                # v0.8.0: the agreed meeting is consumed and the
-                # losing academy team is notified in three places —
-                # the Transfers feed, a Media entry, and a notice in
-                # their Drivers tab — like a mid-season poach.
-                if academy_team is not None:
-                    if meeting is not None:
-                        career["meetings"] = [
-                            m for m in career.get("meetings") or []
-                            if m is not meeting]
-                    log_transfer(career, 
-                        f"{d['name']} left {academy_team['name']}'s academy "
-                        f"(poached by {team['name']})")
-                    add_media_entry(
-                        career,
-                        f"{d['name']} has left {academy_team['name']} for "
-                        f"{team['name']} — a secret meeting sealed the move.",
-                        "transfer")
-                    add_team_notice(
-                        career, academy_team["id"],
+                off = approach_for(slot["team_id"], did)
+                score = wb_preference_score(career, d, slot["team_id"], off)
+                holder = held.get(did)
+                if holder is None:
+                    held[did] = idx
+                    slot["claim"] = did
+                    slot["score"] = score
+                    changed = True
+                    break
+                other = slots[holder]
+                if score > other.get("score", -999.0):
+                    other["claim"] = None
+                    held[did] = idx
+                    slot["claim"] = did
+                    slot["score"] = score
+                    changed = True
+                    break
+                # Rejected: try the next ranked driver.
+    signings = []
+    for slot in slots:
+        if slot["claim"] is not None:
+            off = approach_for(slot["team_id"], slot["claim"])
+            if off is not None:
+                signings.append((slot["team_id"], off))
+    return signings
+
+
+def _wb_execute_signing(career, team, off):
+    """Execute one matched winter-break signing (seat or T&R),
+    charging poach fees / meeting bribes / the approach bribe as
+    applicable. Returns True when the driver signed."""
+    d = get_driver(career, off["driver_id"])
+    if not d or d["status"] not in ("free", "f2", "f1", "tr"):
+        return False
+    if d["status"] in ("f1", "tr") and d.get("team_id") == team["id"]:
+        return False
+    tgt = ("seat", off["seat"]) if off["target"] == "seat" else ("tr", None)
+    # Poach economics (contracted driver or another team's academy
+    # junior): the fee + meeting bribe are paid before signing; if
+    # the team can no longer afford them the signing is skipped.
+    meeting = None
+    academy_team = None
+    source_team = None
+    if is_poach(career, team["id"], d):
+        meeting = agreed_meeting(career, team["id"], d["id"], tgt)
+        if meeting is None:
+            return False
+        q = sign_cost(career, team["id"], d["id"], tgt)
+        poach_fee = (q or {}).get("poach_fee", 0.0)
+        meeting_bribe = float(meeting.get("bribe") or 0.0)
+        if team["money"] < poach_fee + meeting_bribe:
+            return False
+        team["money"] = round(team["money"] - poach_fee - meeting_bribe, 2)
+        if d.get("academy_team_id") and d["academy_team_id"] != team["id"]:
+            academy_team = get_team(career, d["academy_team_id"])
+        if d["status"] in ("f1", "tr") and d.get("team_id"):
+            source_team = get_team(career, d["team_id"])
+    if off["target"] == "seat":
+        slot = "driver1_id" if off["seat"] == 1 else "driver2_id"
+        if team[slot]:
+            return False  # seat filled by an earlier signing
+        ok, _why = sign_driver_wb(career, team, d, off["seat"], off["years"])
+    else:
+        ok, _why = sign_tr_driver_wb(career, team, d, off["years"])
+    if not ok:
+        return False
+    if meeting is not None:
+        career["meetings"] = [m for m in career.get("meetings") or []
+                              if m is not meeting]
+    if academy_team is not None:
+        log_transfer(career,
+                     f"{d['name']} left {academy_team['name']}'s academy "
+                     f"(poached by {team['name']})")
+        add_media_entry(
+            career,
+            f"{d['name']} has left {academy_team['name']} for "
+            f"{team['name']} — a secret meeting sealed the move.",
+            "transfer")
+        add_team_notice(career, academy_team["id"],
                         f"{d['name']} left your team for {team['name']}.")
-                # v0.8.0: the bribe on the winning offer is paid on
-                # signing — if the team can still afford it after the
-                # break fee (the submit check already capped the
-                # round's bribes at the team's money).
-                bribe = float(off.get("bribe") or 0.0)
-                if bribe > 0 and team["money"] >= bribe:
-                    team["money"] = round(team["money"] - bribe, 2)
+    if source_team is not None:
+        add_media_entry(
+            career,
+            f"{d['name']} has left {source_team['name']} for "
+            f"{team['name']} — a secret meeting sealed the move.",
+            "transfer")
+        add_team_notice(career, source_team["id"],
+                        f"{d['name']} left your team for {team['name']}.")
+    # The approach bribe is paid on signing (the submit check
+    # already capped the round's bribes at the team's money).
+    bribe = float(off.get("bribe") or 0.0)
+    if bribe > 0 and team["money"] >= bribe:
+        team["money"] = round(team["money"] - bribe, 2)
+    return True
+
+
+def resolve_winter_break_round(career, rng=None):
+    """Resolve one winter-break round (v0.9.5 item 6): drivers
+    accept the approaches they are willing to sign for, teams pick
+    from their acceptances (ranked), conflicts go to the driver's
+    preference, and the matched signings execute in constructors'
+    order. Called by winter_next after the picking phase; also
+    safe to call directly (acceptances + default picks are
+    computed on the spot)."""
+    rng = rng or random
+    if career.get("wb_phase") != "picking" \
+            or not (career.get("wb_acceptances") or {}):
+        compute_wb_acceptances(career, rng=rng)
+    signings = _wb_match_signings(career)
+    order = {tid: i for i, tid in enumerate(wb_constructors_order(career))}
+    signings.sort(key=lambda s: (order.get(s[0], 99),
+                                 0 if s[1].get("target") == "seat" else 1))
+    results = []
+    signed = set()
+    for team_id, off in signings:
+        if off["driver_id"] in signed:
+            continue
+        team = get_team(career, team_id)
+        if not team:
+            continue
+        if _wb_execute_signing(career, team, off):
+            signed.add(off["driver_id"])
+            d = get_driver(career, off["driver_id"])
+            results.append({
+                "driver": d["name"] if d else off["driver_id"],
+                "driver_id": off["driver_id"],
+                "team": team["name"], "team_id": team_id,
+                "target": off.get("target"), "seat": off.get("seat"),
+            })
+    career["wb_last_results"] = results
     career["wb_offers"] = {}
+    career["wb_acceptances"] = {}
+    career["wb_picks"] = {}
+    career["wb_approach_paid"] = {}
+    career["wb_phase"] = "approaches"
+
+
+def _wb_release_from_source(career, team, d):
+    """v0.9.5 item 6: a poached driver leaves their current team
+    first (their points scored FOR that team stay there, banked —
+    real F1), mirroring sign_driver's poach handling."""
+    if d.get("status") not in ("f1", "tr") or not d.get("team_id"):
+        return
+    source = get_team(career, d["team_id"])
+    if source is None or source["id"] == team["id"]:
+        return
+    if source["driver1_id"] == d["id"]:
+        source["driver1_id"] = None
+    if source["driver2_id"] == d["id"]:
+        source["driver2_id"] = None
+    _release_driver(career, d, source)
+    _recompute_team_points(career, source)
+    log_transfer(career,
+                 f"{d['name']} left {source['name']} (poached by {team['name']})")
 
 
 def sign_driver_wb(career, team, d, seat, contract_years):
     """Sign a driver into a main seat during the winter break — the
     same charges as sign_driver(), but allowed in winter break (the
     direct sign_driver() is blocked then so signings go through
-    offers). The break fee for the seat's current occupant is
-    charged from the winter-break formula (contract x 12 rounds).
-    v0.8.0: an academy poach fee + the meeting's bribe are charged
-    by resolve_winter_break_round before this is called (see there)."""
+    approaches). The break fee for the seat's current occupant is
+    charged from the winter-break formula (contract x rounds).
+    v0.9.5 item 6: a poached driver is released from their source
+    team first; the poach fee + meeting bribe are charged by
+    _wb_execute_signing before this is called."""
     slot = "driver1_id" if seat == 1 else "driver2_id"
     current = get_driver(career, team[slot]) if team[slot] else None
     fee = 0.0
@@ -7274,8 +8135,9 @@ def sign_driver_wb(career, team, d, seat, contract_years):
     if current:
         _release_driver(career, current, team)
         current["status"] = "free"
-        log_transfer(career, 
+        log_transfer(career,
             f"{current['name']} left {team['name']} (contract broken)")
+    _wb_release_from_source(career, team, d)
     _sign_driver_common(career, team, d, contract_years)
     d["status"] = "f1"
     d["team_id"] = team["id"]
@@ -7289,7 +8151,10 @@ def sign_driver_wb(career, team, d, seat, contract_years):
 
 def sign_tr_driver_wb(career, team, d, contract_years):
     """Sign a driver as a T&R driver during the winter break — the
-    same as sign_tr_driver(), but allowed in winter break."""
+    same as sign_tr_driver(), but allowed in winter break.
+    v0.9.5 item 6: a poached driver is released from their source
+    team first (fees charged by _wb_execute_signing)."""
+    _wb_release_from_source(career, team, d)
     _sign_driver_common(career, team, d, contract_years, as_tr=True)
     d["status"] = "tr"
     d["team_id"] = team["id"]
@@ -7392,6 +8257,13 @@ def start_next_season(career, rng=None):
         # new season — every activity is available again.
         team["activities_used"] = []
     career["relation_proposals"] = []
+    # v0.9.5 item 9: the calendar vote's winner becomes this
+    # season's length (fixed until next season's vote).
+    if career.get("next_season_length"):
+        career["season_length"] = max(
+            12, min(24, int(career["next_season_length"])))
+    career["next_season_length"] = None
+    career["calendar_vote"] = None
     # v0.4: apply the pending reg change now — the winter break's
     # last-minute R&D is included because it ran before this point.
     pending = any(t.get("reg_pending") for t in career["teams"])
@@ -7401,17 +8273,34 @@ def start_next_season(career, rng=None):
         changes = []
         for team in career["teams"]:
             old = team["perf"]
+            rel_loss_pct = 0.0
+            adapted_pct = 100.0
             if team.get("reg_pending"):
                 team["perf"] = reg_change_v2(
                     team.get("reg_adapted", 0.0),
                     team.get("reg_research", 0.0), target, rng=rng)
+                # v0.9.5 Addition A: unadapted parts hurt reliability
+                # — the loss scales with the share left unadapted
+                # (8 points minor / 16 major at 100% unadapted),
+                # floored at 0. Fully adapted loses nothing.
+                share = reg_unadapted_share(team)
+                loss = reg_reliability_loss(share, kind == "Major")
+                if loss > 0:
+                    team["rel"] = max(0.0, float(team.get("rel") or 0.0) - loss)
+                rel_loss_pct = round(100.0 * loss, 1)
+                total = float(team.get("reg_total") or 0.0)
+                adapted_pct = (round(100.0 * float(team.get("reg_adapted") or 0.0)
+                                     / total, 1) if total > 0 else 100.0)
             team["reg_research"] = 0.0
             team["reg_total"] = 0.0
             team["reg_adapted"] = 0.0
             team["reg_unadapted"] = 0.0
+            team["reg_unadapted_initial"] = 0.0
             team["reg_pending"] = False
             changes.append({"team": team["name"], "old": round(old, 2),
-                            "new": team["perf"]})
+                            "new": team["perf"],
+                            "adapted_pct": adapted_pct,
+                            "rel_loss_pct": rel_loss_pct})
         career["last_reg_change"] = {
             "year": career.get("pending_reg_year") or career["year"],
             "kind": kind, "changes": changes}
@@ -7428,6 +8317,11 @@ def start_next_season(career, rng=None):
     career["wb_offers"] = {}
     career["wb_ready"] = []
     career["wb_done"] = False
+    career["wb_phase"] = "approaches"
+    career["wb_acceptances"] = {}
+    career["wb_picks"] = {}
+    career["wb_approach_paid"] = {}
+    career["wb_last_results"] = []
     set_circuit_for_round(career)
     # v0.7.1: the new season's round 1 opens — roll illness for it
     # (no driver carries an illness across the rollover: end_of_season
@@ -7618,14 +8512,14 @@ def finances_view(career, team):
         "junior_team_name": junior["name"] if junior else None,
         "salary_per_race": salary,
         "driver_costs": [{"driver": d["name"],
-                          "per_race": round(d["salary"] / SEASON_LENGTH, 2)}
+                          "per_race": round(d["salary"] / rounds_per_season(career), 2)}
                          for d in drivers],
         "tr_costs": [{"driver": d["name"],
-                      "per_race": round(d["salary"] / SEASON_LENGTH, 2)}
+                      "per_race": round(d["salary"] / rounds_per_season(career), 2)}
                      for d in tr],
         "tr_fine_per_race": charges["tr_fine"],
         "academy_costs": [{"driver": d["name"],
-                           "per_race": round(d["salary"] / 3.0 / SEASON_LENGTH, 2)}
+                           "per_race": round(d["salary"] / 3.0 / rounds_per_season(career), 2)}
                           for d in academy],
         "academy_cost_per_race": charges["academy_cost"],
         "academy_fine_per_race": charges["academy_fine"],
@@ -7717,8 +8611,18 @@ def cheat_state(career):
         "custom_retirements": bool(career.get("custom_retirements", False)),
         # v0.9.1 (4): the NEW "Custom Team Retirements" toggle.
         "custom_team_retirements": bool(career.get("custom_team_retirements", False)),
+        # v0.9.5 item 3: the "Team Traits" toggle (OFF = the game
+        # auto-changes traits each rollover; traits stay editable).
+        "team_traits_custom": bool(career.get("team_traits_custom", False)),
         "teams": [{"id": t["id"], "name": t["name"], "colour": t["colour"],
-                   "perf": t["perf"], "money": t["money"]} for t in teams],
+                   "perf": t["perf"], "money": t["money"],
+                   # v0.9.5 Addition B: reliability for the pop-up.
+                   "rel": t.get("rel", 1.0),
+                   # v0.9.5 item 3: traits + aggression, shown next
+                   # to each team and editable in the team pop-up.
+                   "traits": list(t.get("traits") or []),
+                   "aggression": int(t.get("aggression") or 3),
+                   "is_ai": bool(t.get("is_ai"))} for t in teams],
         "drivers": drv_rows,
         "constructors": [{"id": t["id"], "name": t["name"],
                           "colour": t["colour"], "points": t["points"]}
@@ -7804,13 +8708,15 @@ def _cheat_editable(career, driver_id):
     return d.get("status") in ("tr", "free", "f2")
 
 
-def cheat_adjust(career, team_id, perf_delta=None, money_delta=None):
-    """Change one team's car perf and money. Perf is clamped to
-    [0, 400]; money is floored at $0 — if the team is already
-    negative, a negative money change is refused outright (no change
-    at all), a positive one is allowed (the result may still be
-    negative). No log entry: the Transfers and History tabs stay
-    clean."""
+def cheat_adjust(career, team_id, perf_delta=None, money_delta=None,
+                 reliability_delta=None):
+    """Change one team's car perf, money and reliability. Perf is
+    clamped to [0, 400]; money is floored at $0 — if the team is
+    already negative, a negative money change is refused outright
+    (no change at all), a positive one is allowed (the result may
+    still be negative). v0.9.5 Addition B: reliability_delta is in
+    percentage points, clamped to [0%, 100%]. No log entry: the
+    Transfers and History tabs stay clean."""
     import math
     team = get_team(career, team_id)
     if not team:
@@ -7818,11 +8724,12 @@ def cheat_adjust(career, team_id, perf_delta=None, money_delta=None):
     try:
         pd = float(perf_delta if perf_delta is not None else 0)
         md = float(money_delta if money_delta is not None else 0)
+        rd = float(reliability_delta if reliability_delta is not None else 0)
     except (TypeError, ValueError):
-        return False, "Perf and money changes must be numbers."
-    if not (math.isfinite(pd) and math.isfinite(md)):
-        return False, "Perf and money changes must be numbers."
-    if pd == 0 and md == 0:
+        return False, "Perf, money and reliability changes must be numbers."
+    if not (math.isfinite(pd) and math.isfinite(md) and math.isfinite(rd)):
+        return False, "Perf, money and reliability changes must be numbers."
+    if pd == 0 and md == 0 and rd == 0:
         return False, "Nothing to change."
     if md < 0 and team["money"] < 0:
         return False, (f"{team['name']} is already ${team['money']:.2f}M — "
@@ -7831,10 +8738,13 @@ def cheat_adjust(career, team_id, perf_delta=None, money_delta=None):
     new_money = team["money"] + md
     if team["money"] >= 0 and new_money < 0:
         new_money = 0.0
+    new_rel = min(1.0, max(0.0, float(team.get("rel") or 0.0) + rd / 100.0))
     team["perf"] = new_perf
     team["money"] = new_money
+    team["rel"] = new_rel
     return True, (f"{team['name']}: perf {new_perf:.1f}, "
-                  f"money ${new_money:.2f}M ✓")
+                  f"money ${new_money:.2f}M, "
+                  f"reliability {new_rel * 100:.1f}% ✓")
 
 
 def cheat_set_rating(career, driver_id, rating):
@@ -7901,6 +8811,110 @@ def set_custom_team_retirements(career, on):
                   "resumes ✓")
 
 
+def set_team_traits_custom(career, on):
+    """v0.9.5 item 3: the cheats-menu "Team Traits" toggle. OFF
+    (default): the game manages bot traits — 1-3 trait/aggression
+    changes across the grid at each season rollover — and traits
+    stay editable in cheats. ON: only the player changes traits
+    (no auto-changes). No log entry."""
+    on = _coerce_bool(on)
+    career["team_traits_custom"] = on
+    return True, ("Team Traits ON — only you change bot traits now ✓"
+                  if on else
+                  "Team Traits OFF — the game will reshuffle 1-3 bot "
+                  "traits each season (still editable here) ✓")
+
+
+def cheat_set_traits(career, team_id, traits, aggression):
+    """v0.9.5 item 3: set a team's traits (1-2 of invest / save /
+    balanced / supply) and aggression (1-5) from the cheats menu.
+    Server-authoritative; no log entry."""
+    team = get_team(career, team_id)
+    if not team:
+        return False, "No such team."
+    if not isinstance(traits, (list, tuple)):
+        return False, "Traits must be a list."
+    clean = []
+    for t in traits:
+        t = str(t).strip().lower()
+        if t not in BOT_TRAITS:
+            return False, f"Unknown trait: {t}."
+        if t in clean:
+            return False, "Traits must be distinct."
+        clean.append(t)
+    if not clean:
+        return False, "A team needs at least one trait."
+    if len(clean) > 2:
+        return False, "A team can have at most two traits."
+    try:
+        agg = int(float(aggression))
+    except (TypeError, ValueError):
+        return False, "Aggression must be a number from 1 to 5."
+    agg = max(1, min(5, agg))
+    team["traits"] = clean
+    team["aggression"] = agg
+    labels = {"invest": "loves investing in the current car",
+              "save": "loves saving for the future",
+              "balanced": "loves being balanced",
+              "supply": "loves supplying others"}
+    return True, (f"{team['name']}: "
+                  + ", ".join(labels[t] for t in clean)
+                  + f" (aggression {agg}) ✓")
+
+
+def auto_change_traits(career, rng=None):
+    """v0.9.5 item 3: the game's seasonal trait reshuffle (Team
+    Traits toggle OFF) — 1-3 changes in total across the grid's bot
+    teams, each change being a trait swap/add/remove or an
+    aggression step. Returns the list of (team_id, what) changes
+    (for tests; nothing is logged to Media — traits are
+    cheats-menu information)."""
+    rng = rng or random
+    bots = [t for t in career["teams"]
+            if t.get("is_ai") or not t.get("owner_player_id")]
+    if not bots:
+        return []
+    changes = []
+    for _ in range(rng.randint(1, 3)):
+        team = rng.choice(bots)
+        traits = [t for t in (team.get("traits") or []) if t in BOT_TRAITS]
+        if not traits:
+            traits, agg = random_traits(rng)
+            team["traits"] = traits
+            team["aggression"] = agg
+            changes.append((team["id"], "assigned"))
+            continue
+        roll = rng.random()
+        if roll < 0.4:
+            # Aggression step (bounce off the bounds).
+            agg = max(1, min(5, int(team.get("aggression") or 3)))
+            step = rng.choice([-1, 1])
+            new_agg = agg + step
+            if new_agg < 1 or new_agg > 5:
+                new_agg = agg - step
+            team["aggression"] = new_agg
+            changes.append((team["id"], f"aggression {agg}->{new_agg}"))
+        elif roll < 0.75 or len(traits) >= 2:
+            # Swap one trait for a different one.
+            old = rng.choice(traits)
+            pool = [t for t in BOT_TRAITS if t not in traits]
+            new = rng.choice(pool)
+            traits[traits.index(old)] = new
+            team["traits"] = traits
+            changes.append((team["id"], f"trait {old}->{new}"))
+        else:
+            # Add a second trait (or, with two already, drop one).
+            if len(traits) == 1:
+                pool = [t for t in BOT_TRAITS if t not in traits]
+                traits.append(rng.choice(pool))
+                changes.append((team["id"], "trait added"))
+            else:
+                traits.remove(rng.choice(traits))
+                changes.append((team["id"], "trait removed"))
+            team["traits"] = traits
+    return changes
+
+
 def set_retire_toggle(career, driver_id, on):
     """v0.7.5: the per-driver 'Retire at season end' toggle in the
     driver pop-up. Only settable while the master is ON, and v0.8.0:
@@ -7920,6 +8934,33 @@ def set_retire_toggle(career, driver_id, on):
     d["retire_at_season_end"] = on
     return True, (f"{d['name']} will retire at season end ✓" if on else
                   f"{d['name']} will not retire at season end ✓")
+
+
+def _calendar_vote_view(career, viewer_team_id=None):
+    """v0.9.5 item 9: the calendar vote as clients may see it — the
+    options (as resulting season lengths), whether the poll is
+    open, the viewer's own vote, and (once resolved) the result +
+    counts. Individual ballots never leave the server."""
+    vote = career.get("calendar_vote")
+    n = season_length(career)
+    if not vote or vote.get("year") != career.get("year"):
+        return None
+    view = {
+        "open": not vote.get("resolved"),
+        "options": [{"delta": d, "length": n + d}
+                    for d in vote.get("options", [])],
+        "my_vote": (vote.get("votes") or {}).get(viewer_team_id),
+        "resolve_round": reg_open_round(career),
+        "result": None,
+    }
+    if vote.get("resolved"):
+        view["result"] = {
+            "delta": vote.get("result_delta"),
+            "length": n + int(vote.get("result_delta") or 0),
+            "counts": {str(n + int(d)): c
+                       for d, c in (vote.get("counts") or {}).items()},
+        }
+    return view
 
 
 def public_state(career, chart_on, viewer_team_id=None):
@@ -7959,6 +9000,20 @@ def public_state(career, chart_on, viewer_team_id=None):
     # on. Each client only gets its own team's offers, attached as
     # wb_my_offers below. The wb_offers map is stripped here.
     state.pop("wb_offers", None)
+    # v0.9.5: the raw WB approach state (acceptances, picks, costs
+    # paid), the calendar vote's ballots, the relation cooldowns and
+    # the Team Traits toggle are server-only; each client gets its
+    # own scoped views below.
+    state.pop("wb_acceptances", None)
+    state.pop("wb_picks", None)
+    state.pop("wb_approach_paid", None)
+    state.pop("relation_cooldowns", None)
+    state.pop("team_traits_custom", None)
+    state["calendar_vote"] = _calendar_vote_view(career, viewer_team_id)
+    # v0.9.5 item 8: the real 2000-2025 race podiums for Race
+    # History (static baked data, same for every viewer).
+    state["real_race_history"] = {
+        str(year): rounds for year, rounds in REAL_RACE_PODIUMS.items()}
     # v0.9.0: queued pop-ups and the cheats grid queue are server-only
     # (the pop-ups are delivered to the owning player directly; the
     # queue is the cheats menu's business). The stored teams reach
@@ -7988,6 +9043,15 @@ def public_state(career, chart_on, viewer_team_id=None):
         team.pop("reg_total", None)
         team.pop("reg_adapted", None)
         team.pop("reg_unadapted", None)
+        team.pop("reg_unadapted_initial", None)
+        # v0.9.5 item 3: traits + aggression are cheats-menu
+        # information — never in the broadcast. Item 4: relation
+        # quality tracking is internal too.
+        team.pop("traits", None)
+        team.pop("aggression", None)
+        team.pop("relation_donations_count", None)
+        team.pop("relation_donations_total", None)
+        team.pop("relation_since_year", None)
         # v0.7.0: hidden team reputation NEVER leaves the server —
         # no number, no hint. Players only ever see the outcomes
         # (donations, offers, proposals), never the value.
@@ -8060,11 +9124,43 @@ def public_state(career, chart_on, viewer_team_id=None):
             state["reg_view"] = reg_view(career, viewer)
             state["wb_my_offers"] = list(
                 (career.get("wb_offers") or {}).get(viewer["id"]) or [])
+            # v0.9.5 item 6: the viewer's acceptances + picks (the
+            # picking phase), their approach-cost position, and the
+            # last resolved round's signings.
+            acc_slots = {"seat1": [], "seat2": [], "tr": []}
+            for off in (career.get("wb_acceptances") or {}).get(
+                    viewer["id"]) or []:
+                slot = "tr" if off.get("target") == "tr" \
+                    else f"seat{off.get('seat')}"
+                if slot in acc_slots:
+                    acc_slots[slot].append(off["driver_id"])
+            state["wb_my_acceptances"] = acc_slots
+            state["wb_my_picks"] = (
+                (career.get("wb_picks") or {}).get(viewer["id"])
+                or {"seat1": [], "seat2": [], "tr": []})
+            paid = float((career.get("wb_approach_paid") or {})
+                         .get(viewer["id"], 0.0))
+            countable = _wb_countable(state["wb_my_offers"], career,
+                                      viewer["id"])
+            state["wb_approach_info"] = {
+                "count": len(state["wb_my_offers"]),
+                "countable": countable,
+                "paid": round(paid, 2),
+                "next_cost": round(approach_marginal_cost(countable + 1), 2),
+            }
+            state["wb_last_results"] = list(career.get("wb_last_results") or [])
+            # v0.9.5 item 4: the viewer's supply-offer rejection
+            # cooldowns, keyed by target team id.
+            state["my_relation_cooldowns"] = {
+                key.split(":", 1)[1]: rounds
+                for key, rounds in (career.get("relation_cooldowns") or {}).items()
+                if key.split(":", 1)[0] == viewer["id"]}
             state["wb_status"] = {
                 "round": career.get("wb_round", 0),
                 "total_rounds": WINTER_BREAK_ROUNDS,
                 "ready": list(career.get("wb_ready") or []),
                 "done": bool(career.get("wb_done")),
+                "phase": career.get("wb_phase") or "approaches",
             }
     # v0.4.1: the winter-break review — last season's final driver
     # standings (top 5), constructors, and the head-to-head of the
@@ -8091,7 +9187,16 @@ def public_state(career, chart_on, viewer_team_id=None):
     for d in state["drivers"]:
         d.pop("perf", None)
     if state.get("last_reg_change"):
+        viewer_name = None
+        if viewer_team_id:
+            vt = get_team(career, viewer_team_id)
+            viewer_name = vt["name"] if vt else None
         for ch in state["last_reg_change"].get("changes", []):
             ch.pop("old", None)
             ch.pop("new", None)
+            # v0.9.5: another team's adaptation % / reliability hit
+            # is their private reg outcome when the chart is off.
+            if ch.get("team") != viewer_name:
+                ch.pop("adapted_pct", None)
+                ch.pop("rel_loss_pct", None)
     return state

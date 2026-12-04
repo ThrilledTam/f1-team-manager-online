@@ -228,7 +228,26 @@ def make_team(data, team_id=None):
         "reg_total": 0.0,
         "reg_adapted": 0.0,
         "reg_unadapted": 0.0,
+        # v0.9.5 Addition A: the unadapted amount at the freeze —
+        # the denominator for the unadapted share that scales the
+        # reliability hit at the rollover.
+        "reg_unadapted_initial": 0.0,
         "reg_pending": False,
+        # v0.9.5 item 3: bot team traits — 1-2 of "invest" / "save"
+        # / "balanced" / "supply" plus an aggression level 1-5.
+        # An empty list means "not assigned yet" (a stored team
+        # randomises on first joining; a returning team keeps its
+        # list). Shown and edited only in the cheats menu; they
+        # steer bot decisions only (inert while human-run).
+        "traits": [],
+        "aggression": 3,
+        # v0.9.5 item 4: relation-quality tracking (customer side)
+        # — donations received from the current supplier during
+        # this tie, and the year the tie started. Reset whenever
+        # the relation forms or ends.
+        "relation_donations_count": 0,
+        "relation_donations_total": 0.0,
+        "relation_since_year": None,
         "driver1_id": None,
         "driver2_id": None,
         "is_ai": True,
@@ -393,6 +412,39 @@ def new_career_dict(name, host_nickname, chart_on=True):
         "last_reg_change": None,   # {year, kind, changes: [{team, old, new}]}
         "next_reg_year": 2027,
         "next_reg_kind": "Minor",
+        # v0.9.5 item 9: variable season length. season_length is
+        # the current season's round count (fixed at season start);
+        # next_season_length is the calendar vote's winner for next
+        # season (None until the vote resolves). calendar_vote is
+        # the live poll {year, options, votes, resolved,
+        # result_delta, counts} — raw votes never reach clients
+        # (see public_state's calendar_vote view).
+        "season_length": 12,
+        "next_season_length": None,
+        "calendar_vote": None,
+        # v0.9.5 item 3: the cheats-menu "Team Traits" toggle.
+        # OFF (default): the game auto-changes 1-3 traits/aggression
+        # levels per season rollover (traits stay editable in
+        # cheats). ON: only the player changes traits.
+        "team_traits_custom": False,
+        # v0.9.5 item 4: supply-offer rejection cooldowns —
+        # "offerer_id:target_id" -> rounds left before the offerer
+        # may propose to that team again.
+        "relation_cooldowns": {},
+        # v0.9.5 item 6: winter-break approach state. wb_phase is
+        # "approaches" (teams approach drivers) or "picking"
+        # (drivers have accepted; teams rank their acceptances).
+        # wb_acceptances maps team id -> accepted approach entries;
+        # wb_picks maps team id -> {seat1: [driver ids ranked],
+        # seat2: [...], tr: [...]}; wb_approach_paid maps team id
+        # -> $M of approach cost already charged this round;
+        # wb_last_results is the just-resolved round's signings
+        # for the winter card.
+        "wb_phase": "approaches",
+        "wb_acceptances": {},
+        "wb_picks": {},
+        "wb_approach_paid": {},
+        "wb_last_results": [],
         "created_at": None,
         "saved_at": None,
     }
