@@ -48,7 +48,8 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
     save_career  {name}                   # host, career must exist
     load_save    {save_id}                # host, lobby only
     delete_save  {save_id}                # host
-    new_career   {name?}                  # host, lobby only
+    new_career   {name?, season_length?}  # host, lobby only; v0.9.5:
+                                          # season_length 12-24 (default 16)
     choose_team  {team_id}                # lobby / takeover
     leave_team   {}                       # v0.6.6: lobby only — leave the
                                           # team you picked before the
@@ -139,11 +140,18 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
                                           # pays the salary; target
                                           # {kind: "seat"|"tr"|"release",
                                           # seat?}
-    winter_offers {offers}             # winter break: [{driver_id, target,
-                                       # seat, years, bribe?}] — max 3, max 2
-                                       # main, max 1 T&R; bribe is the
-                                       # optional upfront signing cost
-    winter_next  {}                    # winter break: ready for the round
+    winter_offers {offers}             # winter break approaches:
+                                       # [{driver_id, target, seat, years,
+                                       # bribe?}] — unlimited, exponential
+                                       # cost (v0.9.5 item 6); empty seats
+                                       # only; re-signs free
+    wb_pick      {picks}               # v0.9.5: rank acceptances per slot
+                                       # {seat1: [ids], seat2: [ids],
+                                       # tr: [ids]} (picking phase)
+    winter_next  {}                    # winter break: ready — advances
+                                       # approaches -> picking -> resolve
+    calendar_vote {delta}              # v0.9.5 item 9: vote on next
+                                       # season's length (mid-season)
     advance      {}
     start_next_season {}                  # winter break, when the 3 rounds
                                           # are done and seats are filled
@@ -156,8 +164,13 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
     delete_note  {note_id}                # v0.7.4: delete one of your notes
     cheat_state  {}                        # v0.7.4: the menu data (perf /
                                           # money / standings), on request
-    cheat_adjust {team_id, perf_delta?, money_delta?}  # v0.7.4: change a
-                                          # team's perf / money
+    cheat_adjust {team_id, perf_delta?, money_delta?, reliability_delta?}
+                                          # v0.7.4: change a team's perf /
+                                          # money; v0.9.5: reliability too
+    cheat_traits {team_id, traits, aggression}  # v0.9.5 item 3: set a
+                                          # team's bot traits (1-2) +
+                                          # aggression (1-5)
+    cheat_team_traits_toggle {on}      # v0.9.5 item 3: Team Traits toggle
     cheat_driver {driver_id, rating}      # v0.7.4: set a driver's rating
     cheat_retirements {on}             # v0.7.5: master 'Custom Driver Retirements'
                                           # toggle (top of the cheats menu)
@@ -561,6 +574,14 @@ def my_team_public(room, player_id):
     out.pop("reg_total", None)
     out.pop("reg_adapted", None)
     out.pop("reg_unadapted", None)
+    out.pop("reg_unadapted_initial", None)
+    # v0.9.5: traits/aggression are cheats-menu information (even
+    # for your own team), and relation-quality tracking is internal.
+    out.pop("traits", None)
+    out.pop("aggression", None)
+    out.pop("relation_donations_count", None)
+    out.pop("relation_donations_total", None)
+    out.pop("relation_since_year", None)
     out["reg_view"] = game.reg_view(career, team)
     # Copy the driver dicts: never mutate the live career state here.
     out["drivers"] = []
@@ -778,7 +799,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.4"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.5"}
 
 
 @app.get("/api/saves")
@@ -1057,9 +1078,17 @@ async def ws_endpoint(ws: WebSocket):
                 elif room["started"]:
                     await send_error(ws, "A career is already running.")
                 else:
+                    # v0.9.5 item 9: the career-setup season length
+                    # (12-24; the setup default is 16).
+                    try:
+                        season_length = int(msg.get("season_length", 16))
+                    except (TypeError, ValueError):
+                        season_length = 16
+                    season_length = max(12, min(24, season_length))
                     room["career"] = game.build_new_career(
                         msg.get("name") or "My F1 Career",
-                        player["nickname"], chart_on=room["chart_on"])
+                        player["nickname"], chart_on=room["chart_on"],
+                        season_length=season_length)
                     room["career_mode"] = "new"
                     await broadcast(room)
 
@@ -1418,14 +1447,18 @@ async def ws_endpoint(ws: WebSocket):
                            "reg_adapt", "sign_driver", "sign_tr",
                            "swap_driver", "promote_tr", "release_driver",
                            "advance", "request_meeting", "activity",
-                           "winter_offers", "winter_next"):
+                           "winter_offers", "winter_next", "wb_pick",
+                           "calendar_vote"):
                 if not room["started"] or not career:
                     await send_error(ws, "The career has not started yet.")
                 elif not team:
                     await send_error(ws, "Pick a team first (take over an AI team).")
-                elif mtype in ("winter_offers", "winter_next") \
+                elif mtype in ("winter_offers", "winter_next", "wb_pick") \
                         and career.get("phase") != "winter_break":
                     await send_error(ws, "That is only for the winter break.")
+                elif mtype == "calendar_vote" \
+                        and career.get("phase") != "round":
+                    await send_error(ws, "The calendar vote happens during the season.")
                 elif mtype in ("research", "develop", "tuning", "advance") \
                         and career.get("phase") == "winter_break":
                     await send_error(ws, "Winter break: make your offers, then hit NEXT.")
@@ -1493,9 +1526,19 @@ async def ws_endpoint(ws: WebSocket):
                                                          msg.get("tr_driver_id"),
                                                          msg.get("seat"))
                     elif mtype == "winter_offers":
-                        # v0.4: submit this round's offers (max 3).
+                        # v0.9.5 item 6: submit this round's
+                        # approaches (unlimited; exponential cost).
                         ok, why = game.submit_winter_offers(career, team["id"],
                                                            msg.get("offers") or [])
+                    elif mtype == "wb_pick":
+                        # v0.9.5 item 6: rank this round's
+                        # acceptances in the picking phase.
+                        ok, why = game.submit_wb_picks(
+                            career, team["id"], msg.get("picks") or {})
+                    elif mtype == "calendar_vote":
+                        # v0.9.5 item 9: vote on next season's length.
+                        ok, why = game.cast_calendar_vote(
+                            career, team["id"], msg.get("delta"))
                     elif mtype == "winter_next":
                         # v0.4: ready for the round — resolves when every
                         # human team is ready (bots are always ready).
@@ -1553,6 +1596,7 @@ async def ws_endpoint(ws: WebSocket):
                            "cheat_retire_toggle",
                            "cheat_force_join", "cheat_force_leave",
                            "cheat_swap_team",
+                           "cheat_traits", "cheat_team_traits_toggle",
                            "assistant_toggle"):
                 # v0.7.4: Notes and the cheats menu. Notes work between
                 # races and in the winter break (the tab is on the
@@ -1597,7 +1641,8 @@ async def ws_endpoint(ws: WebSocket):
                     elif mtype == "cheat_adjust":
                         ok, why = game.cheat_adjust(career, msg.get("team_id"),
                                                     msg.get("perf_delta"),
-                                                    msg.get("money_delta"))
+                                                    msg.get("money_delta"),
+                                                    msg.get("reliability_delta"))
                         if not ok:
                             await send_error(ws, why)
                         else:
@@ -1638,6 +1683,36 @@ async def ws_endpoint(ws: WebSocket):
                         # driver master toggle above.
                         ok, why = game.set_custom_team_retirements(
                             career, msg.get("on"))
+                        if not ok:
+                            await send_error(ws, why)
+                        else:
+                            await ws.send_json({"type": "action", "action": mtype,
+                                                "ok": True, "message": why})
+                            await broadcast(room)
+                            await ws.send_json({"type": "cheat_state",
+                                                "cheat": game.cheat_state(career)})
+                    elif mtype == "cheat_team_traits_toggle":
+                        # v0.9.5 item 3: the "Team Traits" toggle —
+                        # OFF = the game reshuffles bot traits each
+                        # rollover (traits stay editable); ON = only
+                        # the player changes them.
+                        ok, why = game.set_team_traits_custom(
+                            career, msg.get("on"))
+                        if not ok:
+                            await send_error(ws, why)
+                        else:
+                            await ws.send_json({"type": "action", "action": mtype,
+                                                "ok": True, "message": why})
+                            await broadcast(room)
+                            await ws.send_json({"type": "cheat_state",
+                                                "cheat": game.cheat_state(career)})
+                    elif mtype == "cheat_traits":
+                        # v0.9.5 item 3: edit a team's traits +
+                        # aggression (server-authoritative).
+                        ok, why = game.cheat_set_traits(
+                            career, msg.get("team_id"),
+                            msg.get("traits") or [],
+                            msg.get("aggression", 3))
                         if not ok:
                             await send_error(ws, why)
                         else:
