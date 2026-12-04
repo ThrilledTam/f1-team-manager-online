@@ -438,12 +438,16 @@ def new_career_dict(name, host_nickname, chart_on=True):
         # wb_picks maps team id -> {seat1: [driver ids ranked],
         # seat2: [...], tr: [...]}; wb_approach_paid maps team id
         # -> $M of approach cost already charged this round;
+        # wb_meeting_paid (v0.9.6) maps team id -> $M of secret-
+        # meeting setup costs charged this round (the bot-poach
+        # ledger, mirroring wb_approach_paid);
         # wb_last_results is the just-resolved round's signings
         # for the winter card.
         "wb_phase": "approaches",
         "wb_acceptances": {},
         "wb_picks": {},
         "wb_approach_paid": {},
+        "wb_meeting_paid": {},
         "wb_last_results": [],
         "created_at": None,
         "saved_at": None,

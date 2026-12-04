@@ -619,6 +619,7 @@ def migrate_save(doc):
     doc.setdefault("wb_acceptances", {})
     doc.setdefault("wb_picks", {})
     doc.setdefault("wb_approach_paid", {})
+    doc.setdefault("wb_meeting_paid", {})
     doc.setdefault("wb_last_results", [])
     for team in doc.get("teams") or []:
         if not team.get("traits"):

@@ -238,6 +238,28 @@ def _load_real_standings():
 REAL_STANDINGS = _load_real_standings()
 
 
+def _real_constructors_gaps():
+    """v0.9.6 item 3: each real season's final constructors' gap
+    (the champion constructor's name + its P1-P2 points margin)
+    from the baked standings, so the Race History rows for real
+    (pre-career) seasons carry the same constructors'-gap row
+    gradient as game years. Constructors arrive in position order."""
+    out = {}
+    for year, detail in REAL_STANDINGS.items():
+        con = (detail or {}).get("constructors") or []
+        if not con:
+            continue
+        gap = ((con[0].get("points") or 0)
+               - (con[1].get("points") or 0)) if len(con) > 1 else 0
+        out[str(year)] = {"team": con[0].get("name"),
+                          "gap": round(float(gap), 1)}
+    return out
+
+
+# {year: {team, gap}} — static, derived from REAL_STANDINGS.
+REAL_CON_GAPS = _real_constructors_gaps()
+
+
 def team_rep_of(team):
     """A team's hidden reputation (0-100); 50 when the field is
     missing (an old career that has not been migrated)."""
@@ -662,7 +684,10 @@ def choose_team(career, team_id, player_id, allow_takeover=False):
         (career.get("wb_picks") or {}).pop(team["id"], None)
         # v0.9.5 item 6: refund the bot's approach cost — the human
         # starts with a clean slate (and their money back).
+        # v0.9.6: the bot's meeting-setup spends this round are
+        # refunded the same way, keeping money and ledger in sync.
         paid = float((career.get("wb_approach_paid") or {}).pop(team["id"], 0.0))
+        paid += float((career.get("wb_meeting_paid") or {}).pop(team["id"], 0.0))
         if paid:
             team["money"] = round(team["money"] + paid, 2)
         if team["id"] in (career.get("wb_ready") or []):
@@ -2578,6 +2603,14 @@ def request_meeting(career, team_id, driver_id, target, bribe=0.0, rng=None):
         return False, (f"Not enough money for a secret meeting — it costs "
                        f"${MEETING_COST:.2f}M.")
     team["money"] = round(team["money"] - MEETING_COST, 2)
+    # v0.9.6 item 4: winter-break meeting-setup spends are ledgered
+    # per team (mirroring wb_approach_paid) so the round's full
+    # market spend stays accountable — bot poaches pay this inside
+    # end_of_season's break opening.
+    if career.get("phase") == "winter_break":
+        ledger = career.setdefault("wb_meeting_paid", {})
+        ledger[team_id] = round(float(ledger.get(team_id, 0.0))
+                                + MEETING_COST, 2)
     p = meeting_accept_probability(career, team, d, target, bribe)
     if rng.random() < p:
         career.setdefault("meetings", []).append({
@@ -7043,6 +7076,7 @@ def end_of_season(career, rng=None):
     career["wb_acceptances"] = {}
     career["wb_picks"] = {}
     career["wb_approach_paid"] = {}
+    career["wb_meeting_paid"] = {}
     career["wb_last_results"] = []
     if career["season_index"] >= MAX_SEASONS:
         career["phase"] = "finished"
@@ -7357,6 +7391,7 @@ def start_winter_break_round(career, rng=None):
     career["wb_acceptances"] = {}
     career["wb_picks"] = {}
     career["wb_approach_paid"] = {}
+    career["wb_meeting_paid"] = {}
     # v0.9.0 (13/14): the grid changes FIRST — a cheats-forced join /
     # leave queued for this break, and the bot teams' leaving rolls
     # (spread evenly across the three WB rounds) — so a team that
@@ -7405,6 +7440,75 @@ def _wb_countable(approaches, career, team_id):
     return n
 
 
+# v0.9.6 item 4: bot winter-break poaching — rare by design. A bot
+# only considers it for a genuinely elite driver (near the top of
+# the 1.0-5.0 rep scale), only into an empty main seat, only when
+# the driver is a clear upgrade on the free pool, and only when the
+# full upfront bill (meeting setup + poach fee + meeting bribe +
+# the approach itself) leaves a comfortable buffer. Even then it
+# usually passes (WB_POACH_CHANCE), and the secret meeting itself
+# can fail — a failed setup means the 3-round winter-break
+# cooldown, exactly like a player's.
+WB_POACH_ELITE_REP = 4.0
+WB_POACH_REP_MARGIN = 0.3
+WB_POACH_MIN_BUFFER = 6.0
+WB_POACH_CHANCE = 0.35
+
+
+def _bot_wb_poach(career, team, seats, pool, rng):
+    """v0.9.6 item 4: a bot's one possible winter-break poach this
+    round. Returns (driver, seat) when the bot should approach a
+    contracted elite driver for an empty main seat — with an
+    agreed secret meeting already in place (the $0.5M setup paid) —
+    or None. At most one meeting is requested per bot per round,
+    and only for the best affordable candidate. Bots judge the
+    target on reputation (their established market signal) plus
+    their own money and seats — the same information class their
+    other market decisions use."""
+    if not seats:
+        return None
+    best_free_rep = max((d["rep"] for d in pool), default=0.0)
+    cands = [d for d in career["drivers"]
+             if d["status"] in ("f1", "tr")
+             and d.get("team_id") and d["team_id"] != team["id"]
+             and not d.get("ill_until_round")
+             and d["rep"] >= WB_POACH_ELITE_REP
+             and d["rep"] >= best_free_rep + WB_POACH_REP_MARGIN
+             and meeting_cooldown_left(career, team["id"], d["id"]) == 0]
+    if not cands:
+        return None
+    cands.sort(key=lambda d: (-d["rep"], d["salary"], d["name"]))
+    seat = seats[0]
+    for d in cands:
+        q = sign_cost(career, team["id"], d["id"], ("seat", seat))
+        if not q:
+            continue
+        bribe = _bot_offer_bribe(career, team, d)
+        # The full upfront bill: meeting setup + poach fee + the
+        # meeting bribe + this approach's own cost (it leads the
+        # wish list, so it is the round's first countable approach).
+        upfront = MEETING_COST + q["poach_fee"] + bribe \
+            + approach_total_cost(1)
+        if team["money"] - upfront < WB_POACH_MIN_BUFFER:
+            continue
+        # Worth it on paper — but poaching stays uncommon even
+        # then, so the bot usually lets it pass.
+        if rng.random() >= WB_POACH_CHANCE:
+            return None
+        if agreed_meeting(career, team["id"], d["id"],
+                          ("seat", seat)) is None:
+            ok, _why = request_meeting(
+                career, team["id"], d["id"], ("seat", seat),
+                bribe=bribe, rng=rng)
+            if not ok:
+                continue
+        if agreed_meeting(career, team["id"], d["id"],
+                          ("seat", seat)) is not None:
+            return d, seat
+        return None  # the meeting was refused — cooldown applies
+    return None
+
+
 def bot_winter_offers(career, team, rng=None):
     """v0.4 bot parity, v0.9.5 item 6: a bot team's winter-break
     APPROACHES for one round. No fixed cap — the exponential
@@ -7414,9 +7518,11 @@ def bot_winter_offers(career, team, rng=None):
     budget scaled to their bank. Approaches target EMPTY seats
     only (winter-break signings fill empty seats — the old
     full-lineup "improvement offer" never signed anyone under the
-    old resolution and is gone). Bots cannot hold secret meetings,
-    so they approach free agents / F2 drivers only (never a
-    contracted driver or another team's academy junior)."""
+    old resolution and is gone). The normal pool is free agents /
+    F2 drivers (never another team's academy junior); v0.9.6 item
+    4 adds a rare exception — a bot may hold a secret meeting and
+    approach a contracted elite driver when the poach is clearly
+    worth the money (see _bot_wb_poach)."""
     rng = rng or random
     pool = [d for d in career["drivers"]
             if d["status"] in ("free", "f2")
@@ -7450,6 +7556,16 @@ def bot_winter_offers(career, team, rng=None):
             for d in young[:2]:
                 wish.append((d, "tr", None))
                 used.add(d["id"])
+    # v0.9.6 item 4: the rare bot poach — an agreed secret meeting
+    # with a contracted elite driver puts them at the front of the
+    # wish list for their seat (the picks rank by reputation, so
+    # they lead there too). The meeting setup is already paid;
+    # the approach itself is priced by the trimming below.
+    poach = _bot_wb_poach(career, team, seats, pool, rng)
+    if poach is not None:
+        pd, pseat = poach
+        wish.insert(0, (pd, "seat", pseat))
+        used.add(pd["id"])
     # Cost-aware trimming: keep approaches in wish order while the
     # total approach cost stays inside the budget. A team with an
     # empty seat always keeps at least its first approach.
@@ -8093,6 +8209,7 @@ def resolve_winter_break_round(career, rng=None):
     career["wb_acceptances"] = {}
     career["wb_picks"] = {}
     career["wb_approach_paid"] = {}
+    career["wb_meeting_paid"] = {}
     career["wb_phase"] = "approaches"
 
 
@@ -8321,6 +8438,7 @@ def start_next_season(career, rng=None):
     career["wb_acceptances"] = {}
     career["wb_picks"] = {}
     career["wb_approach_paid"] = {}
+    career["wb_meeting_paid"] = {}
     career["wb_last_results"] = []
     set_circuit_for_round(career)
     # v0.7.1: the new season's round 1 opens — roll illness for it
@@ -9007,6 +9125,7 @@ def public_state(career, chart_on, viewer_team_id=None):
     state.pop("wb_acceptances", None)
     state.pop("wb_picks", None)
     state.pop("wb_approach_paid", None)
+    state.pop("wb_meeting_paid", None)
     state.pop("relation_cooldowns", None)
     state.pop("team_traits_custom", None)
     state["calendar_vote"] = _calendar_vote_view(career, viewer_team_id)
@@ -9014,6 +9133,10 @@ def public_state(career, chart_on, viewer_team_id=None):
     # History (static baked data, same for every viewer).
     state["real_race_history"] = {
         str(year): rounds for year, rounds in REAL_RACE_PODIUMS.items()}
+    # v0.9.6 item 3: each real season's final constructors' gap, so
+    # real-season Race History rows get the constructors'-gap row
+    # gradient game years already have (static baked data).
+    state["real_con_gaps"] = REAL_CON_GAPS
     # v0.9.0: queued pop-ups and the cheats grid queue are server-only
     # (the pop-ups are delivered to the owning player directly; the
     # queue is the cheats menu's business). The stored teams reach
