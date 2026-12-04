@@ -2578,15 +2578,15 @@ def test_v03_market_compact_no_rep_history_grid():
         proc.terminate()
 
 
-def test_health_reports_v095():
-    """The live version string is v0.9.5 everywhere it is shown."""
+def test_health_reports_v096():
+    """The live version string is v0.9.6 everywhere it is shown."""
     from fastapi.testclient import TestClient
     from server import app
     client = TestClient(app)
-    assert client.get("/api/health").json()["version"] == "v0.9.5"
+    assert client.get("/api/health").json()["version"] == "v0.9.6"
     html = client.get("/").text
-    assert "<title>F1 Team Manager Online — v0.9.5</title>" in html
-    assert "Online · v0.9.5 beta" in html
+    assert "<title>F1 Team Manager Online — v0.9.6</title>" in html
+    assert "Online · v0.9.6 beta" in html
 
 
 # ---------------------------------------------------------------------------
@@ -6391,17 +6391,26 @@ def test_team_rep_season_end_position_and_driver_quality():
     game.end_of_season(career, rng=seeded(5))
     assert career["phase"] == "winter_break"
     rep = {t["name"]: t["team_rep"] for t in career["teams"]}
-    assert rep["McLaren"] == pytest.approx(55.725)
-    assert rep["Mercedes"] == pytest.approx(54.625)
-    assert rep["Red Bull"] == pytest.approx(53.6)
-    assert rep["Ferrari"] == pytest.approx(52.725)
-    assert rep["Williams"] == pytest.approx(51.475)
-    assert rep["Racing Bulls"] == pytest.approx(49.9)
-    assert rep["Aston Martin"] == pytest.approx(49.2)
-    assert rep["Haas"] == pytest.approx(48.1)
-    assert rep["Audi"] == pytest.approx(47.175)
-    assert rep["Alpine"] == pytest.approx(45.975)
-    assert rep["Cadillac"] == pytest.approx(45.15)
+    # v0.9.6 item 4: the break opens inside end_of_season, after
+    # the rollover rep update — a bot poach meeting that leaks in
+    # that opening legitimately costs its team 2.0 rep on top.
+    # Account those leaks exactly so the formula stays pinned.
+    leaks = {}
+    for m in career.get("media_rumours") or []:
+        if m.get("kind") == "leak":
+            for name in rep:
+                if (m.get("text") or "").startswith(
+                        f"LEAKED: {name} held a secret meeting"):
+                    leaks[name] = leaks.get(name, 0) + 1
+    expected = {
+        "McLaren": 55.725, "Mercedes": 54.625, "Red Bull": 53.6,
+        "Ferrari": 52.725, "Williams": 51.475, "Racing Bulls": 49.9,
+        "Aston Martin": 49.2, "Haas": 48.1, "Audi": 47.175,
+        "Alpine": 45.975, "Cadillac": 45.15,
+    }
+    for name, base in expected.items():
+        assert rep[name] == pytest.approx(
+            base - 2.0 * leaks.get(name, 0)), (name, leaks)
     assert len(career["season_snapshots"]) == 1
     snap = career["season_snapshots"][0]
     assert snap["year"] == 2026
@@ -10929,7 +10938,8 @@ def test_v082_transfers_champion_history_newest_first_gp_race_first():
     history renders current year first (stored order untouched);
     the full-GP overlay shows the Race table before Qualifying.
     The market buttons in the narrow side-by-side columns are the
-    smaller v0.8.2 size (30px / 11px) so they fit on one line."""
+    smaller v0.8.2 size (30px / 11px) so they fit on one line;
+    v0.9.6 item 5 (wider dashboard) raised the text to 12px."""
     pytest.importorskip("playwright")
     from playwright.sync_api import sync_playwright
     server, thread, port = _v082_start_live_server()
@@ -10965,7 +10975,7 @@ def test_v082_transfers_champion_history_newest_first_gp_race_first():
             }""")
             assert btn is not None
             assert btn["minHeight"] == "30px"
-            assert btn["fontSize"] == "11px"
+            assert btn["fontSize"] == "12px"
             # Full-GP overlay: race results first, qualifying second.
             page.evaluate("() => { viewingGP = 0; syncOverlays(); }")
             body = page.evaluate(
@@ -13953,7 +13963,10 @@ def test_v093_projected_prize():
         # v0.9.5 item 6: the break opens inside end_of_season and
         # bots pay approach costs for round 1 — add those back so
         # the prize+EPSCI payout itself is what is compared.
+        # v0.9.6 item 4: a bot poach also pays its $0.5M secret-
+        # meeting setup in that opening — ledgered separately.
         gained += (career.get("wb_approach_paid") or {}).get(team["id"], 0.0)
+        gained += (career.get("wb_meeting_paid") or {}).get(team["id"], 0.0)
         expected = (rules_mod.prize_money_for_pos(pos)
                     + rules_mod.finance_estimates(pos)["epsci"])
         assert abs(gained - expected) < 1e-6, (name, pos, gained, expected)
@@ -14630,8 +14643,11 @@ def test_v095_wb_poach_meeting_gate_and_three_round_cooldown():
 def test_v095_race_history_real_podiums_back_to_2000():
     """Items 7-8: real per-race podiums 2000-2025 are baked in and
     shipped in the state payload; the client renders newest-first
-    with max-rounds columns, N/A cells, and the nested
-    default-closed collapsibles."""
+    with max-rounds columns and N/A cells. v0.9.6 item 3: the
+    nested collapsibles are gone — one unified table behind a
+    "last 5 seasons" checkbox (checked by default on tab entry),
+    and each real season's constructors' gap ships too so real
+    rows carry the row gradient."""
     podiums = game.REAL_RACE_PODIUMS
     assert min(podiums) == 2000 and max(podiums) == 2025
     assert len(podiums[2000]) == 17
@@ -14647,10 +14663,18 @@ def test_v095_race_history_real_podiums_back_to_2000():
     assert ok
     state = game.public_state(career, True, viewer_team_id=career["teams"][0]["id"])
     assert state["real_race_history"]["2000"][0][1][0][0] == "Michael Schumacher"
+    # v0.9.6: the real constructors' gaps (leader + P1-P2 margin).
+    gaps = state["real_con_gaps"]
+    assert gaps["2000"] == {"team": "Ferrari", "gap": 8.0}
+    assert gaps["2023"] == {"team": "Red Bull", "gap": 451.0}
+    assert gaps["2024"] == {"team": "McLaren", "gap": 14.0}
+    assert len(gaps) == 26
     html = (Path(__file__).parent.parent / "static" / "index.html").read_text()
-    assert 'id="hist-older"' in html and 'id="hist-precareer"' in html
+    assert 'id="hist-recent-only"' in html
+    assert 'id="hist-older"' not in html and 'id="hist-precareer"' not in html
     assert "N/A" in html and "maxRounds" in html
-    assert "histOlderOpen = false" in html  # closed on tab entry
+    assert "histRecentOnly = true" in html  # checked on tab entry
+    assert "real_con_gaps" in html  # real rows take the gradient
 
 
 def test_v095_season_length_setup_salary_and_circuits():
@@ -15030,7 +15054,12 @@ def test_v095_market_cards_and_wb_grid_browser():
     team cards mid-season AND in a winter break (the WB bug), with
     a contracted F1 driver findable in the WB; free agents + F2
     stay below as the 2-column lists. The Race History shows the
-    2000 row inside the nested collapsibles. No JS errors."""
+    2000 row once the "last 5 seasons" checkbox is unchecked
+    (v0.9.6 item 3 — the nested collapsibles are gone), and real
+    rows carry the constructors'-gap gradient. v0.9.6 item 2:
+    the cards carry no buttons — tapping a name opens the pop-up
+    with the Seat 1 / Seat 2 / T&R buttons, and picking a seat
+    hands over to the sign overlay. No JS errors."""
     pytest.importorskip("playwright")
     import re
     import subprocess
@@ -15083,30 +15112,76 @@ def test_v095_market_cards_and_wb_grid_browser():
                 .gridTemplateColumns.split(' ').length""")
             assert cols == 4
             assert "VERSTAPPEN" in page.inner_text("#market-box")
-            # History: newest first (2026 on top), the 2000 row
-            # nested in the closed collapsibles.
+            # v0.9.6 item 2: no signing buttons ON the cards; the
+            # driver names are the tap targets. Tapping a name
+            # opens the pop-up with Seat 1 / Seat 2 / T&R buttons
+            # labelled with the player's current occupants.
+            # (Bearman: a cheap poach — Verstappen's fee is beyond
+            # McLaren's starting money, so his buttons are disabled.)
+            assert page.locator(".market-card [data-sign]").count() == 0
+            page.evaluate("""() => {
+                const b = [...document.querySelectorAll(
+                    '.market-card [data-market-driver]')]
+                    .find(x => x.textContent.includes('BEARMAN'));
+                b.click();
+            }""")
+            page.wait_for_selector(".ov-panel:not(.hidden)", timeout=15000)
+            pop = page.inner_text(".ov-body")
+            assert "Seat 1 — currently Lando Norris" in pop, pop
+            assert "Seat 2 — currently Oscar Piastri" in pop, pop
+            assert "T&R — 4 currently" in pop, pop
+            # Picking T&R hands over to the sign overlay: a poach,
+            # so the secret-meeting request appears.
+            page.evaluate("""() => {
+                const b = [...document.querySelectorAll(
+                    '.ov-body [data-sign]')]
+                    .find(x => x.dataset.target === 'tr');
+                b.click();
+            }""")
+            page.wait_for_function(
+                """() => document.querySelector('.ov-body')
+                    .textContent.includes('Secret meeting')""",
+                timeout=15000)
+            page.click("#btn-sign-cancel")
+            # History: newest first (2026 on top); the checkbox
+            # starts checked (last 5 seasons only), unchecking
+            # reveals every real season back to 2000 in the SAME
+            # table, with N/A cells and row gradients.
             page.click('[data-tab="history"]')
             page.wait_for_selector("#history-box .hist-grid", timeout=15000)
             first_row = page.evaluate("""() =>
                 document.querySelector('#history-box .hist-grid')
                 .rows[1].cells[0].textContent""")
             assert first_row == "2026"
-            assert page.locator("#hist-older").count() == 1
-            assert not page.locator("#hist-older").evaluate("e => e.open")
-            page.click("#hist-older > summary")
-            page.wait_for_selector("#hist-precareer", timeout=15000)
-            assert not page.locator("#hist-precareer").evaluate("e => e.open")
-            page.click("#hist-precareer > summary")
+            assert page.locator("#hist-recent-only").is_checked()
+            rows_checked = page.evaluate("""() =>
+                document.querySelector('#history-box .hist-grid')
+                .rows.length""")
+            assert rows_checked == 2  # header + 2026 only
+            page.click("#hist-recent-only")
             page.wait_for_function(
-                "() => document.querySelector('#hist-precareer').open",
-                timeout=15000)
-            hist_text = page.inner_text("#hist-precareer")
+                """() => document.querySelector('#history-box')
+                    .textContent.includes('2000')""", timeout=15000)
+            hist_text = page.inner_text("#history-box")
             assert "2000" in hist_text and "N/A" in hist_text
-            # Leaving and re-entering the tab closes them again.
+            # A real row (2023, Red Bull by 451) carries the
+            # constructors'-gap gradient; the 2000 row (gap 8,
+            # below the ramp start) does not.
+            grads = page.evaluate("""() => {
+                const rows = [...document.querySelectorAll(
+                    '#history-box .hist-grid tr')];
+                const byYear = y => rows.find(
+                    r => r.cells[0] && r.cells[0].textContent === y);
+                return [byYear('2023').style.background,
+                        byYear('2000').style.background];
+            }""")
+            assert "linear-gradient" in grads[0], grads
+            assert grads[1] == "", grads
+            # Leaving and re-entering the tab re-checks the box.
             page.click('[data-tab="market"]')
             page.click('[data-tab="history"]')
-            page.wait_for_selector("#hist-older", timeout=15000)
-            assert not page.locator("#hist-older").evaluate("e => e.open")
+            page.wait_for_selector("#hist-recent-only", timeout=15000)
+            assert page.locator("#hist-recent-only").is_checked()
             # Winter break: drive the season out through the page's
             # own Advance/NEXT loop is slow; instead verify the WB
             # market via the market tab after forcing the phase
@@ -15139,6 +15214,20 @@ def test_v095_market_cards_and_wb_grid_browser():
             market_text = page.inner_text("#market-box")
             assert "Approach" in market_text
             assert "VERSTAPPEN" in market_text  # F1 grid visible in WB
+            # v0.9.6 item 2: the WB card pop-up carries the
+            # approach buttons (occupied seats disabled with the
+            # reason, empty seats approachable).
+            assert page.locator(".market-card [data-sign]").count() == 0
+            page.evaluate("""() => {
+                const b = [...document.querySelectorAll(
+                    '.market-card [data-market-driver]')]
+                    .find(x => x.textContent.includes('VERSTAPPEN'));
+                if(b) b.click();
+            }""")
+            page.wait_for_selector(".ov-panel:not(.hidden)", timeout=15000)
+            pop = page.inner_text(".ov-body")
+            assert "Seat 1" in pop and "T&R —" in pop, pop
+            page.click("#btn-market-cancel")
             browser.close()
         assert not errors, errors
     finally:
@@ -15165,3 +15254,429 @@ def test_v095_retired_nonmain_drivers_age_at_rollover():
     for d in (tr, free, f2):
         assert d["status"] == "retired"
         assert d["age"] == ages[d["id"]] + 1, (d["name"], d["age"])
+
+
+# ---------------------------------------------------------------------------
+# v0.9.6: clean cheats chart, card pop-up, history checkbox, bot WB
+# poaches, wider dashboard, season-scoped race gradients
+# ---------------------------------------------------------------------------
+
+def _v096_wb_poach_setup(money=80.0, cap_rep=None):
+    """A winter-break career where the first bot team is rich with
+    an empty Seat 2 and leads the constructors' standings (so an
+    elite target's preference favours the move)."""
+    career = game.build_new_career("Test", "Matthew")
+    career["phase"] = "winter_break"
+    career["wb_round"] = 1
+    career["wb_phase"] = "approaches"
+    bot = next(t for t in career["teams"] if t["is_ai"])
+    bot["money"] = money
+    d2 = game.get_driver(career, bot["driver2_id"])
+    d2["status"] = "free"
+    d2["team_id"] = None
+    d2["last_team_id"] = bot["id"]
+    bot["driver2_id"] = None
+    for t in career["teams"]:
+        t["points"] = 10
+    bot["points"] = 500
+    if cap_rep is not None:
+        for d in career["drivers"]:
+            if d["status"] in ("f1", "tr") and d["team_id"] != bot["id"]:
+                d["rep"] = min(d["rep"], cap_rep)
+    return career, bot
+
+
+def test_v096_bot_wb_poach_elite_affordable_and_rare():
+    """Item 4: a bot may poach in a winter break — secret meeting
+    first, then an approach — but only for an elite driver it can
+    comfortably afford, and not commonly. The full path signs the
+    driver; a poor bot, a mediocre field, a failed rarity roll and
+    a refused meeting all produce no poach."""
+    ver_name = "Max Verstappen"
+
+    def offer_names(career, bot):
+        return [game.get_driver(career, o["driver_id"])["name"]
+                for o in career["wb_offers"][bot["id"]]]
+
+    # The full path: gate passes, meeting accepted, approach made,
+    # driver accepts and signs; Media covers the poach.
+    career, bot = _v096_wb_poach_setup()
+    ver = next(d for d in career["drivers"] if d["name"] == ver_name)
+    assert ver["rep"] >= game.WB_POACH_ELITE_REP
+    # gate 0.1 (pass), meeting accept 0.0, no leak 0.99.
+    game.bot_winter_offers(career, bot, rng=_SeqRng([0.1, 0.0, 0.99]))
+    assert ver_name in offer_names(career, bot)
+    assert game.agreed_meeting(career, bot["id"], ver["id"],
+                                ("seat", 2)) is not None
+    money_after_approaches = bot["money"]
+    game.compute_wb_acceptances(career, rng=_SeqRng([0.5]))
+    accepted = [game.get_driver(career, o["driver_id"])["name"]
+                for o in career["wb_acceptances"].get(bot["id"], [])]
+    assert ver_name in accepted
+    game.resolve_winter_break_round(career, rng=_SeqRng([0.5]))
+    assert ver["team_id"] == bot["id"]
+    assert bot["driver2_id"] == ver["id"]
+    # The poach fee was charged on signing.
+    assert bot["money"] < money_after_approaches - 20
+    assert any(ver_name in (m.get("text") or "")
+               and "secret meeting" in (m.get("text") or "")
+               for m in career.get("media_rumours") or [])
+
+    # A poor bot cannot afford the bill — no meeting, no poach.
+    career, bot = _v096_wb_poach_setup(money=12.0)
+    game.bot_winter_offers(career, bot, rng=_SeqRng([0.1, 0.0, 0.99]))
+    assert ver_name not in offer_names(career, bot)
+    assert not career.get("meetings")
+
+    # A mediocre field (no elite target) — no poach.
+    career, bot = _v096_wb_poach_setup(cap_rep=3.5)
+    game.bot_winter_offers(career, bot, rng=_SeqRng([0.1, 0.0, 0.99]))
+    assert ver_name not in offer_names(career, bot)
+    assert not career.get("meetings")
+
+    # The rarity roll fails — the bot lets it pass.
+    career, bot = _v096_wb_poach_setup()
+    game.bot_winter_offers(career, bot, rng=_SeqRng([0.9]))
+    assert ver_name not in offer_names(career, bot)
+    assert not career.get("meetings")
+
+    # The meeting is refused — the 3-round WB cooldown applies and
+    # no approach is made (the $0.5M setup is still paid).
+    career, bot = _v096_wb_poach_setup()
+    ver = next(d for d in career["drivers"] if d["name"] == ver_name)
+    game.bot_winter_offers(career, bot, rng=_SeqRng([0.1, 0.999, 0.99]))
+    assert ver_name not in offer_names(career, bot)
+    assert game.meeting_cooldown_left(career, bot["id"], ver["id"]) == 3
+    assert bot["money"] < 80.0
+
+
+def test_v096_race_gaps_after_season_scoped_and_departed_leader():
+    """Item 6: the GP overlay's constructors' gradient is computed
+    from the target race's OWN season only (points reset each
+    season), and a departed leader's colour resolves from the
+    stored pool. The podium-cover lookup is id-first, so a
+    swap-a-team identity exchange cannot recolour old races."""
+    pytest.importorskip("playwright")
+    from playwright.sync_api import sync_playwright
+    server, thread, port = _v082_start_live_server()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{port}/")
+            page.evaluate("""(career) => { room = {career: career}; }""", {
+                "year": 2027, "round": 3, "phase": "round",
+                "drivers": [],
+                "teams": [
+                    {"id": "t-fer", "name": "Ferrari", "colour": "#D52F38",
+                     "points": 0},
+                    {"id": "t-rb", "name": "Red Bull", "colour": "#145984",
+                     "points": 0},
+                    {"id": "t-mer", "name": "Mercedes", "colour": "#75F1D3",
+                     "points": 0}],
+                "stored_teams": [
+                    {"id": "t-lotus", "name": "Lotus", "colour": "#C8A951",
+                     "c_wins": 7, "is_custom": False}],
+            })
+            # 2026: Ferrari dominates (86 vs 36). 2027 R1: Red Bull
+            # leads the NEW season 43-18 — a cross-season sum would
+            # still crown Ferrari, the scoped sum crowns Red Bull.
+            page.evaluate("""(hist) => { room.career.race_history = hist; }""", [
+                {"year": 2026, "round": 1, "race": [
+                    {"team_id": "t-fer", "team": "Ferrari", "points": 43},
+                    {"team_id": "t-rb", "team": "Red Bull", "points": 18}]},
+                {"year": 2026, "round": 2, "race": [
+                    {"team_id": "t-fer", "team": "Ferrari", "points": 43},
+                    {"team_id": "t-rb", "team": "Red Bull", "points": 18}]},
+                {"year": 2027, "round": 1, "race": [
+                    {"team_id": "t-rb", "team": "Red Bull", "points": 43},
+                    {"team_id": "t-fer", "team": "Ferrari", "points": 18}]},
+                {"year": 2027, "round": 2, "race": [
+                    {"team_id": "t-lotus", "team": "Lotus", "points": 43},
+                    {"team_id": "t-rb", "team": "Red Bull", "points": 18}]},
+                {"year": 2027, "round": 3, "race": [
+                    {"team_id": "t-lotus", "team": "Lotus", "points": 43},
+                    {"team_id": "t-rb", "team": "Red Bull", "points": 18}]},
+            ])
+            after_s2r1 = page.evaluate(
+                "() => window.F1UI.raceGapsAfter(room.career.race_history, 2)")
+            assert after_s2r1 == {"conGap": 25, "conColour": "#145984"}
+            # After 2027 R3 the departed Lotus leads 86-79 (Red Bull
+            # 43+18+18) — its stored colour resolves, gap 7.
+            after_s2r3 = page.evaluate(
+                "() => window.F1UI.raceGapsAfter(room.career.race_history, 4)")
+            assert after_s2r3 == {"conGap": 7, "conColour": "#C8A951"}
+            # Podium-cover audit: the lookup is id-first, so a
+            # historic entry keeps its race-time identity's colour
+            # even when a name lookup would find someone else.
+            cover = page.evaluate("""() => {
+                const t = window.F1UI.anyTeamByIdOrName('t-lotus', 'Ferrari');
+                return t ? t.colour : null;
+            }""")
+            assert cover == "#C8A951"
+            # And the other way round: a live id beats a stored
+            # team's name (post-swap, the outgoing identity keeps
+            # its id on the stored record, so race-time team_ids
+            # still resolve to the race-time colour).
+            cover2 = page.evaluate("""() => {
+                const t = window.F1UI.anyTeamByIdOrName('t-fer', 'Lotus');
+                return t ? t.colour : null;
+            }""")
+            assert cover2 == "#D52F38"
+            browser.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_v096_cheats_perf_clean_gender_shade_and_width_browser():
+    """Items 1, 2, 5 (browser): the cheats Car Perf chart carries
+    no trait text (the finances table still does); the gender
+    indicator on a market card takes the card's text shade (white
+    on a dark card, black on a light one); the dashboard is
+    1280px wide at a wide viewport and the podium abbreviations
+    fit their cells."""
+    pytest.importorskip("playwright")
+    import subprocess
+    import time
+    import urllib.request
+    port = 8824
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "server:app", "--port", str(port)],
+        cwd=str(Path(__file__).parent.parent),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(60):
+            try:
+                urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/health", timeout=2).read()
+                break
+            except Exception:
+                time.sleep(0.5)
+        else:
+            raise AssertionError("server did not come up")
+        from playwright.sync_api import sync_playwright
+        errors = []
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(f"http://127.0.0.1:{port}/")
+            # The wider dashboard container.
+            wrap_w = page.evaluate(
+                "() => document.querySelector('.wrap').getBoundingClientRect().width")
+            assert wrap_w == 1280, wrap_w
+            page.fill("#home-nick", "Max")
+            page.click("#btn-create")
+            page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
+            page.click("#btn-new-career")
+            page.wait_for_selector("[data-team]", timeout=15000)
+            page.evaluate("""() => {
+                const rows = [...document.querySelectorAll('#team-list > *')];
+                rows.find(r => r.textContent.includes('McLaren'))
+                    .querySelector('[data-team]').click();
+            }""")
+            page.wait_for_selector("#btn-start-career:not(.hidden)",
+                                   timeout=15000)
+            page.click("#btn-start-career")
+            page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
+            # Gender shade: Red Bull's card is dark (white text),
+            # Mercedes' is light (black text); the badge follows.
+            page.click('[data-tab="market"]')
+            page.wait_for_selector(".market-card", timeout=15000)
+            shades = page.evaluate("""() => {
+                const card = name => [...document.querySelectorAll('.market-card')]
+                    .find(c => c.querySelector('.market-card-head')
+                        .textContent.startsWith(name));
+                const badgeColour = c => {
+                    const b = c.querySelector('.gender-badge');
+                    return b ? getComputedStyle(b).color : null;
+                };
+                const fg = c => getComputedStyle(c).color;
+                const rb = card('Red Bull'), mer = card('Mercedes');
+                return [badgeColour(rb), fg(rb), badgeColour(mer), fg(mer)];
+            }""")
+            assert shades[0] == shades[1] == "rgb(255, 255, 255)", shades
+            assert shades[2] == shades[3] == "rgb(0, 0, 0)", shades
+            # Podium abbreviations fit: uncheck the history box so
+            # the dense 24-round grid renders, then every podium
+            # cell's content fits its width.
+            page.click('[data-tab="history"]')
+            page.wait_for_selector("#hist-recent-only", timeout=15000)
+            page.click("#hist-recent-only")
+            page.wait_for_function(
+                """() => document.querySelector('#history-box')
+                    .textContent.includes('2000')""", timeout=15000)
+            overflow = page.evaluate("""() => {
+                const cells = [...document.querySelectorAll(
+                    '#history-box .hist-cell')];
+                return cells.filter(c => c.scrollWidth > c.clientWidth + 1)
+                    .map(c => c.textContent).slice(0, 5);
+            }""")
+            assert overflow == [], overflow
+            # Cheats: the perf chart is clean again (no trait text),
+            # the finances table keeps the Traits column.
+            page.click('[data-tab="notes"]')
+            page.fill("#note-text", "chmenU")
+            page.click("#btn-note-add")
+            page.wait_for_selector("#screen-cheats:not(.hidden)", timeout=15000)
+            perf_text = page.inner_text("#cheats-perf")
+            assert "agg" not in perf_text, perf_text
+            assert "Invest" not in perf_text and "Save" not in perf_text
+            money_text = page.inner_text("#cheats-money")
+            assert "Traits" in money_text and "agg" in money_text, money_text
+            browser.close()
+        assert not errors, errors
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def test_v096_wb_meeting_paid_ledger():
+    """Item 4 accounting: winter-break secret-meeting setup spends
+    are ledgered per team (wb_meeting_paid, mirroring
+    wb_approach_paid) so end-of-season money comparisons can add
+    them back exactly. Mid-season meetings are not ledgered; the
+    ledger resets with each winter-break round, stays server-only,
+    and a human takeover refunds it like approach costs."""
+    # Bot poach: accepted and refused meetings both ledger $0.5M.
+    career, bot = _v096_wb_poach_setup()
+    game.bot_winter_offers(career, bot, rng=_SeqRng([0.1, 0.0, 0.99]))
+    assert career["wb_meeting_paid"][bot["id"]] == pytest.approx(0.5)
+    career, bot = _v096_wb_poach_setup()
+    game.bot_winter_offers(career, bot, rng=_SeqRng([0.1, 0.999, 0.99]))
+    assert career["wb_meeting_paid"][bot["id"]] == pytest.approx(0.5)
+    # No meeting requested (poor bot) — nothing ledgered.
+    career, bot = _v096_wb_poach_setup(money=12.0)
+    game.bot_winter_offers(career, bot, rng=_SeqRng([0.1, 0.0, 0.99]))
+    assert not (career.get("wb_meeting_paid") or {}).get(bot["id"])
+    # A human's winter-break meeting ledgers too; mid-season doesn't.
+    career = game.build_new_career("Test", "Matthew")
+    human = career["teams"][0]
+    ok, _ = game.choose_team(career, human["id"], "p-max")
+    assert ok
+    human["money"] = 50.0
+    target = next(d for d in career["drivers"]
+                  if d["status"] == "f1" and d["team_id"] != human["id"])
+    ok, msg = game.request_meeting(career, human["id"], target["id"],
+                                   ("seat", 1), rng=_SeqRng([0.0, 0.99]))
+    assert ok, msg
+    assert not (career.get("wb_meeting_paid") or {}).get(human["id"])
+    career["phase"] = "winter_break"
+    career["wb_round"] = 1
+    target2 = next(d for d in career["drivers"]
+                   if d["status"] == "f1" and d["team_id"] != human["id"]
+                   and d["id"] != target["id"])
+    ok, msg = game.request_meeting(career, human["id"], target2["id"],
+                                   ("seat", 1), rng=_SeqRng([0.0, 0.99]))
+    assert ok, msg
+    assert career["wb_meeting_paid"][human["id"]] == pytest.approx(0.5)
+    # Server-only: the ledger never reaches clients.
+    state = game.public_state(career, True,
+                              viewer_team_id=human["id"])
+    assert "wb_meeting_paid" not in state
+    # Reset: a fresh winter-break round clears the ledger.
+    game.start_winter_break_round(career, rng=seeded(7))
+    assert human["id"] not in (career.get("wb_meeting_paid") or {})
+    # Takeover refunds meeting spends like approach costs.
+    career, bot = _v096_wb_poach_setup()
+    bot["money"] = 10.0
+    career["wb_approach_paid"] = {bot["id"]: 1.0}
+    career["wb_meeting_paid"] = {bot["id"]: 0.5}
+    ok, msg = game.choose_team(career, bot["id"], "p-human")
+    assert ok, msg
+    assert bot["money"] == pytest.approx(11.5)
+    assert bot["id"] not in career["wb_meeting_paid"]
+    assert bot["id"] not in career["wb_approach_paid"]
+
+
+def test_v096_history_checkbox_five_seasons_and_narrow_browser():
+    """Item 3 + 5 (browser): with more than five career seasons
+    recorded, the checked checkbox truncates the unified Race
+    History table to exactly the last 5 seasons including the
+    current one; unchecked shows every season back to the real
+    2000 row (with its gradient). At a narrow viewport the market
+    cards collapse to one column inside the page width."""
+    pytest.importorskip("playwright")
+    from playwright.sync_api import sync_playwright
+    server, thread, port = _v082_start_live_server()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.goto(f"http://127.0.0.1:{port}/")
+            page.evaluate("""(r) => { room = r; myTeam = null; }""",
+                          _v082_fake_room())
+            page.evaluate("""() => {
+                const c = room.career;
+                c.year = 2032; c.round = 2;
+                const entry = y => ({year: y, round: 1,
+                    circuit: "Bahrain Grand Prix", laps: 57,
+                    qual: [], race: [],
+                    top3: [{driver: "Max Verstappen", team: "Ferrari",
+                            team_id: "t-ferrari"}]});
+                c.race_history = [2026, 2027, 2028, 2029, 2030, 2031, 2032]
+                    .map(entry);
+                c.real_race_history = {
+                    "2025": [["Australian Grand Prix",
+                        [["Lando Norris", "McLaren"],
+                         ["Max Verstappen", "Red Bull"],
+                         ["George Russell", "Mercedes"]]]],
+                    "2000": [["Australian Grand Prix",
+                        [["Michael Schumacher", "Ferrari"],
+                         ["Rubens Barrichello", "Ferrari"],
+                         ["Ralf Schumacher", "Williams"]]]]};
+                c.real_con_gaps = {"2025": {team: "McLaren", gap: 80},
+                                   "2000": {team: "Ferrari", gap: 8}};
+                c.season_snapshots = [];
+                histRecentOnly = true;
+            }""")
+            page.evaluate("renderTabs()")
+            years = page.evaluate("""() => [...document.querySelectorAll(
+                '#history-box .hist-grid tr')]
+                .map(r => r.cells[0] ? r.cells[0].textContent : '')
+                .filter(y => /^\\d{4}$/.test(y))""")
+            assert years == ["2032", "2031", "2030", "2029", "2028"], years
+            assert page.locator("#hist-recent-only").is_checked()
+            # The fake room never shows the game screen, so toggle
+            # the checkbox directly (fires the same onchange).
+            page.evaluate(
+                "() => document.querySelector('#hist-recent-only').click()")
+            page.wait_for_function(
+                """() => document.querySelector('#history-box')
+                    .textContent.includes('2000')""", timeout=15000)
+            years = page.evaluate("""() => [...document.querySelectorAll(
+                '#history-box .hist-grid tr')]
+                .map(r => r.cells[0] ? r.cells[0].textContent : '')
+                .filter(y => /^\\d{4}$/.test(y))""")
+            assert years == ["2032", "2031", "2030", "2029", "2028",
+                             "2027", "2026", "2025", "2000"], years
+            grad = page.evaluate("""() => {
+                const rows = [...document.querySelectorAll(
+                    '#history-box .hist-grid tr')];
+                const r = rows.find(x => x.cells[0]
+                    && x.cells[0].textContent === '2025');
+                return r ? r.style.background : null;
+            }""")
+            assert grad and "linear-gradient" in grad, grad
+            # Narrow viewport: one market-card column, page fits.
+            page.set_viewport_size({"width": 375, "height": 700})
+            page.evaluate("""() => { myTeam = {id: 't-williams',
+                colour: '#00A0DE', money: 50.0, drivers: [],
+                tr_drivers: [], academy_drivers: [],
+                expired_drivers: [], empty_seats: [1, 2],
+                driver_messages: [], notices: []}; }""")
+            page.evaluate("renderTabs()")
+            narrow = page.evaluate("""() => ({
+                cols: getComputedStyle(document.querySelector(
+                    '.market-cards')).gridTemplateColumns
+                    .split(' ').length,
+                wrapW: document.querySelector('.wrap')
+                    .getBoundingClientRect().width,
+                innerW: window.innerWidth})""")
+            assert narrow["cols"] == 1, narrow
+            assert narrow["wrapW"] <= narrow["innerW"], narrow
+            browser.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
