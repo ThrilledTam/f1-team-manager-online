@@ -134,6 +134,12 @@ def make_driver(data, status="free", team_id=None):
         # v0.7.5: the cheats-menu 'Retire at season end' toggle
         # (only settable while the master is on).
         "retire_at_season_end": False,
+        # v0.9.7 item 3d: anti-rust tracking — consecutive seasons
+        # ended without a main seat. Reset to 0 by a season ended
+        # in a main seat; the longer an elite driver sits out, the
+        # harder the market works to place them (see game.py
+        # market-awareness helpers).
+        "seatless_seasons": 0,
         # v0.8.0: driver happiness + loyalty, per (driver, team)
         # relation — floats 1.0-5.0 (level = rounded value: 1 very
         # unhappy, 2 unhappy, 3 neutral, 4 happy, 5 very happy).
@@ -361,6 +367,15 @@ def new_career_dict(name, host_nickname, chart_on=True):
         # tab after a poach [{team_id, text, year, round}].
         "meetings": [],
         "meeting_cooldowns": {},
+        # v0.9.7 item 3c: driver-initiated secret-meeting requests —
+        # [{id, driver_id, team_id, seat, year, round,
+        # expires_round}]. A driver asks a team for a main seat; bot
+        # teams answer at once, human teams answer in the Driver
+        # Market (unanswered requests expire). driver_meeting_
+        # cooldowns maps driver_id -> rounds left before that driver
+        # may ask again after a refusal/expiry.
+        "driver_meeting_requests": [],
+        "driver_meeting_cooldowns": {},
         "media_rumours": [],
         "driver_messages": [],
         "team_notices": [],
@@ -422,6 +437,11 @@ def new_career_dict(name, host_nickname, chart_on=True):
         "season_length": 12,
         "next_season_length": None,
         "calendar_vote": None,
+        # v0.9.7 item 4: cheats-menu bot-vote edits for the calendar
+        # vote — team_id -> delta. An edited bot votes exactly that
+        # delta when the vote opens; editing locks once the vote has
+        # resolved and the edits clear at the season rollover.
+        "cheat_bot_votes": {},
         # v0.9.5 item 3: the cheats-menu "Team Traits" toggle.
         # OFF (default): the game auto-changes 1-3 traits/aggression
         # levels per season rollover (traits stay editable in

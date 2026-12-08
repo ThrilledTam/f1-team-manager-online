@@ -14,7 +14,11 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-SAVE_VERSION = 23  # v0.9.5: variable season length (season_length,
+SAVE_VERSION = 24  # v0.9.7: relation counter-proposals (edited +
+# original terms on relation_proposals) + driver-initiated secret
+# meetings (driver_meeting_requests / driver_meeting_cooldowns) +
+# anti-rust tracking (seatless_seasons on every driver) + cheats
+# bot-vote edits (cheat_bot_votes). v0.9.5: variable season length (season_length,
 # next_season_length, calendar_vote) + bot team traits/aggression +
 # the Team Traits toggle + relation-quality tracking (donations,
 # tie start) + supply-offer rejection cooldowns + winter-break
@@ -642,6 +646,16 @@ def migrate_save(doc):
         team.setdefault("relation_donations_total", 0.0)
         team.setdefault("relation_since_year", None)
         team.setdefault("reg_unadapted_initial", 0.0)
+    # v0.9.7 (save v24): relation counter-proposal state (edited /
+    # original terms ride on the proposal dicts — old proposals
+    # simply lack them), driver-initiated secret meetings, the
+    # anti-rust seatless-seasons counter on every driver, and the
+    # cheats bot-vote edits.
+    doc.setdefault("driver_meeting_requests", [])
+    doc.setdefault("driver_meeting_cooldowns", {})
+    doc.setdefault("cheat_bot_votes", {})
+    for d in doc.get("drivers") or []:
+        d.setdefault("seatless_seasons", 0)
     # v0.7.2: a document that has been through every migration step
     # above IS at the current format, so it reports the current
     # version — an old save loaded through load_save used to keep

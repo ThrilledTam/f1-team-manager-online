@@ -521,16 +521,18 @@ def reg_opens_round_for(season_length):
 
 def calendar_vote_options(season_length):
     """The calendar-length vote options as deltas from the current
-    length. Normally {-2, keep, +2}; near the bounds the option set
-    shifts instead of clamping (Matthew's rule): if current-2 < 12
-    the options are {0, +2, +4}; if current+2 > 24 they are
-    {-4, -2, 0}."""
+    length (v0.9.7 item 4: FIVE options). Normally {-2, -1, keep,
+    +1, +2}; near the bounds the whole block shifts instead of
+    clamping (Matthew's rule): at 12 rounds {0,+1,+2,+3,+4}, at 13
+    {-1,0,+1,+2,+3}, at 23 {-3,-2,-1,0,+1}, at 24 {-4,-3,-2,-1,0}
+    — always five consecutive deltas inside [12, 24]."""
     n = int(season_length)
+    shift = 0
     if n - 2 < SEASON_LENGTH_MIN:
-        return [0, 2, 4]
-    if n + 2 > SEASON_LENGTH_MAX:
-        return [-4, -2, 0]
-    return [-2, 0, 2]
+        shift = SEASON_LENGTH_MIN - (n - 2)
+    elif n + 2 > SEASON_LENGTH_MAX:
+        shift = SEASON_LENGTH_MAX - (n + 2)
+    return [d + shift for d in (-2, -1, 0, 1, 2)]
 
 
 # v0.9.5 Addition A: a reg change hurts reliability in proportion to
