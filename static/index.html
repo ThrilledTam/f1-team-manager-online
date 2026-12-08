@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>F1 Team Manager Online — v0.9.6</title>
+<title>F1 Team Manager Online — v0.9.7</title>
 <style>
   * { box-sizing: border-box; }
   html, body { overflow-x: hidden; }
@@ -63,7 +63,7 @@
   .pill.adv { background:#238636; }
   .pill.wait { background:#9e6a03; }
   /* v0.6.5: JUNIOR badge — marks a junior team wherever its name
-     appears (standings, Relationships tab, team lists). Customer
+     appears (standings, Relations tab, team lists). Customer
      teams get no badge. */
   .jr-badge { display:inline-block; background:#8250df; color:#fff; border-radius:4px; padding:1px 5px; font-size:11px; font-weight:700; vertical-align:middle; margin-left:4px; }
   .note { color:#8b949e; font-size:14px; }
@@ -282,7 +282,7 @@
 
 <!-- ================= HOME ================= -->
 <div id="screen-home">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.6 beta</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.7 beta</span></h1>
   <p class="note">A clean online rebuild of the PyCharm F1 team-manager game. Create a room,
   pick a team, manage it through the season — and race your friends at the same time.</p>
   <div class="card">
@@ -470,7 +470,6 @@
     <div id="winter-picking-box"></div>
     <div id="winter-results-box"></div>
     <div id="winter-review"></div>
-    <div id="winter-relations-box"></div>
     <div id="winter-leave-box"></div>
     <p>
       <button id="btn-submit-offers" class="secondary">Submit my approaches</button>
@@ -504,7 +503,7 @@
       </div></div>
       <div class="tab-group" style="background:#1b2436"><div class="tab-group-title">Money &amp; Deals</div><div class="tab-group-btns">
         <button data-tab="finances">Finances</button>
-        <button data-tab="relations">Relationships</button>
+        <button data-tab="relations">Relations</button>
         <button data-tab="market">Driver Market</button>
       </div></div>
       <div class="tab-group" style="background:#241b30"><div class="tab-group-title">Results</div><div class="tab-group-btns">
@@ -646,7 +645,7 @@
 
 <!-- ================= MENU (v0.7.4) ================= -->
 <div id="screen-cheats" class="hidden">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.6 beta</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.7 beta</span></h1>
   <p><button id="btn-cheats-back" class="secondary">← Back</button></p>
   <p><label><input type="checkbox" id="cheat-custom-retirements"> Custom Driver Retirements</label> <span class="note">When ON, only drivers you toggle retire at season end — normal retirements are off. Turning it OFF clears every driver toggle.</span></p>
   <p><label><input type="checkbox" id="cheat-custom-team-retirements"> Custom Team Retirements</label> <span class="note">When ON, no team leaves the sport by itself — automatic team leaving is off and only cheats force-leave applies. Players can still choose to leave in the winter break.</span></p>
@@ -657,6 +656,7 @@
   <div class="card"><h2>Constructors' standings</h2><div id="cheats-teams"></div></div>
   <div class="card"><h2>Other drivers</h2><div id="cheats-extra"></div></div>
   <div class="card"><h2>Grid — force a team to join / leave / swap</h2><div id="cheats-grid"></div></div>
+  <div class="card"><h2>Calendar vote — bot votes</h2><div id="cheats-votes"></div></div>
 </div>
 
 <div id="toasts"></div>
@@ -3089,31 +3089,39 @@ function renderGame(){
     } else {
       $("winter-recap").innerHTML = "";
     }
-    // Last-season review: final standings + my two drivers' head-to-head.
-    // v0.4.1: the server sends wb_review (final driver top 5,
-    // constructors, and the head-to-head of my two main drivers last
-    // season, read from the snapshot — so it still works when a
-    // driver has since left). Fall back to the raw last_season
-    // snapshot if wb_review is absent (older server).
+    // v0.9.7 item 1: the winter-break card no longer repeats the
+    // final standings (they are in the Top drivers / Top
+    // constructors recap above and in History) — only "Your
+    // drivers last season" stays, as a table with coloured
+    // surnames and team names. v0.4.1: the server sends wb_review
+    // (the head-to-head of my two main drivers last season, read
+    // from the snapshot — so it still works when a driver has
+    // since left). Fall back to the raw last_season snapshot if
+    // wb_review is absent (older server).
     const wr = c.wb_review;
     const ls = c.last_season;
-    const h2hLine = pair => pair.length === 2
-      ? `<p><b>Your drivers last season:</b> ${pair.map(d => `${esc(d.name)}${genderBadge(d.name, d.gender)} — ${d.points} pts, ${d.wins} win${d.wins === 1 ? "" : "s"}, ${d.podiums} podium${d.podiums === 1 ? "" : "s"}, best P${d.best_pos === null || d.best_pos === undefined ? "—" : d.best_pos}, out-qualified teammate ${d.qual_h2h === null || d.qual_h2h === undefined ? "—" : d.qual_h2h}x`).join(" · ")}</p>`
-      : "";
-    if(wr && (wr.drivers || wr.teams)){
-      const top5 = (wr.drivers || []).slice(0, 5).map((d, i) => `${i + 1}. ${esc(d.name)}${genderBadge(d.name, d.gender)} (${colouredTeamName(d.team || "")}) ${d.points} pts${d.wins ? `, ${d.wins} win${d.wins === 1 ? "" : "s"}` : ""}`).join(" · ");
-      const top3 = (wr.teams || []).slice(0, 3).map((t, i) => `${i + 1}. ${colouredTeamName(t.name)} ${t.points} pts`).join(" · ");
-      $("winter-review").innerHTML = `<h3>Last season (${wr.year}) — final standings</h3>` +
-        `<p class="note">Drivers: ${top5}.</p>` +
-        `<p class="note">Constructors: ${top3}.</p>${h2hLine(wr.head_to_head || [])}` +
-        `<p class="note">Full standings are in the Standings tab. Last-minute regulation R&amp;D is in the Research tab.</p>`;
-    } else if(ls && ls.drivers && ls.teams){
+    const h2hTable = pair => {
+      if(!pair || pair.length !== 2) return "";
+      const rows = pair.map(d => {
+        const tm = anyTeamByIdOrName(d.team_id, d.team);
+        const col = tm ? tm.colour : null;
+        return `<tr><td>${driverNameHtml(d.name, col, 0, !!col, col, d.gender)}</td>` +
+          `<td>${tm ? teamNameHtml(tm) : colouredTeamName(d.team || "")}</td>` +
+          `<td>${d.points}</td><td>${d.wins}</td><td>${d.podiums}</td>` +
+          `<td>${d.best_pos === null || d.best_pos === undefined ? "—" : "P" + d.best_pos}</td>` +
+          `<td>${d.qual_h2h === null || d.qual_h2h === undefined ? "—" : d.qual_h2h + "x"}</td></tr>`;
+      }).join("");
+      return `<h3>Your drivers last season</h3><div class="table-scroll"><table>` +
+        `<tr><th>Driver</th><th>Team</th><th>Pts</th><th>Wins</th><th>Podiums</th><th>Best</th><th>Out-qualified teammate</th></tr>${rows}</table></div>`;
+    };
+    if(wr && wr.head_to_head){
+      $("winter-review").innerHTML = h2hTable(wr.head_to_head) +
+        `<p class="note">Last-minute regulation R&amp;D is in the Research tab.</p>`;
+    } else if(ls && ls.drivers){
       const myDrivers = myTeam ? (myTeam.drivers || []).map(d => d.id) : [];
       const mine = ls.drivers.filter(d => myDrivers.includes(d.id));
-      const top3 = ls.teams.slice(0, 3).map((t, i) => `${i + 1}. ${colouredTeamName(t.name)} ${t.points} pts`).join(" · ");
-      $("winter-review").innerHTML = `<h3>Last season (${ls.year}) — final standings</h3>` +
-        `<p class="note">Constructors: ${top3}.</p>${h2hLine(mine)}` +
-        `<p class="note">Full standings are in the Standings tab. Last-minute regulation R&amp;D is in the Research tab.</p>`;
+      $("winter-review").innerHTML = h2hTable(mine) +
+        `<p class="note">Last-minute regulation R&amp;D is in the Research tab.</p>`;
     } else {
       $("winter-review").innerHTML = "";
     }
@@ -3122,9 +3130,8 @@ function renderGame(){
     $("btn-winter-next").textContent = wbStatus.phase === "picking"
       ? "▶ NEXT — confirm picks & resolve" : "▶ NEXT — ready for this round";
     $("btn-next-season").classList.toggle("hidden", !wbStatus.done);
-    // v0.6: the winter-break card carries the same Relationships
-    // section as the tab — relation changes happen here.
-    renderRelationsTab($("winter-relations-box"));
+    // v0.9.7 item 1: team relations live in the Relations tab
+    // only — the winter-break card no longer repeats them.
   }
   $("advance-box").style.display = (c.phase === "round") ? "" : "none";
   if(c.phase === "round"){
@@ -3160,12 +3167,12 @@ function renderMyTeam(){
   // Release) live there. trs is still needed below for the
   // T&R research-bonus line in the pools display.
   // v0.6: one-line relation summary on the dashboard (details in
-  // the Relationships tab).
+  // the Relations tab).
   const relSupplier = t.supplier_id ? teamById(t.supplier_id) : null;
   const relSuppliedCount = room.career
     ? room.career.teams.filter(x => x.supplier_id === t.id).length : 0;
   const relLine = (relSupplier || relSuppliedCount)
-    ? `<br><span class="note">🤝 ${relSupplier ? `Supplier: ${esc(relSupplier.name)} (${t.sup_stage === 2 ? "Junior" : "Customer"}, ${t.relation_years} yr${t.relation_years === 1 ? "" : "s"} left)` : "No supplier"}${relSuppliedCount ? ` · Supplies ${relSuppliedCount} team${relSuppliedCount === 1 ? "" : "s"}` : ""} — see the Relationships tab.</span>`
+    ? `<br><span class="note">🤝 ${relSupplier ? `Supplier: ${esc(relSupplier.name)} (${t.sup_stage === 2 ? "Junior" : "Customer"}, ${t.relation_years} yr${t.relation_years === 1 ? "" : "s"} left)` : "No supplier"}${relSuppliedCount ? ` · Supplies ${relSuppliedCount} team${relSuppliedCount === 1 ? "" : "s"}` : ""} — see the Relations tab.</span>`
     : "";
   const trs = t.tr_drivers || [];
   // v0.7.1: illness / injury notice — shown on the dashboard BEFORE
@@ -3648,17 +3655,35 @@ function renderCheats(){
   const fs = document.querySelector("[data-cheat-swap-team]");
   if(fs) fs.onclick = () => {
     if(cheatSwapOutPick && cheatSwapInPick)
-      send({type:"cheat_swap_team", grid_team: cheatSwapOutPick,
-            stored_team: cheatSwapInPick,
-            keep_relations: cheatSwapKeepRelations});
+      send({type:"cheat_swap_team", grid_team: cheatSwapOutPick, stored_team: cheatSwapInPick, keep_relations: cheatSwapKeepRelations});
   };
+  // v0.9.7 item 4: bot-vote editing for the calendar vote — a
+  // selector per bot team ("formula" = unedited). Editing locks
+  // once this season's vote has happened, until the new season.
+  const bv = d.bot_votes || {};
+  const bvOpts = (bv.options || []).map(o =>
+    `<option value="${o.delta}">${o.length} rounds (${o.delta > 0 ? "+" : ""}${o.delta})</option>`).join("");
+  $("cheats-votes").innerHTML =
+    `<p class="note">Set what each bot team votes for in this season's calendar-length vote (currently ${bv.season_length || "?"} rounds). An edited bot votes exactly that; "By formula" leaves it to the bot. ${bv.locked ? "<b>This season's vote has already happened — bot votes unlock next season.</b>" : "Editing stays open until the vote happens."}</p>` +
+    (bv.teams || []).map(t =>
+      `<div class="bar-row"><span style="width:130px">${teamNameHtml({name: t.name, colour: t.colour})}</span> ` +
+      `<select data-cheat-bot-vote data-team-id="${t.id}"${bv.locked ? " disabled" : ""}>` +
+      `<option value=""${t.delta === null || t.delta === undefined ? " selected" : ""}>By formula</option>${bvOpts}</select></div>`
+    ).join("");
+  document.querySelectorAll("[data-cheat-bot-vote]").forEach(sel => {
+    const t = (bv.teams || []).find(x => x.id === sel.dataset.teamId);
+    if(t && t.delta !== null && t.delta !== undefined) sel.value = String(t.delta);
+    sel.onchange = () => send({type:"cheat_bot_vote", team_id: sel.dataset.teamId,
+      delta: sel.value === "" ? null : parseInt(sel.value, 10)});
+  });
   // The adjust pop-ups are overlay panels — keep them in sync with
   // the menu data (renderTabs does this for the dashboard; the menu
   // is a separate screen, so it does it here).
   syncOverlays();
 }
 
-// v0.6: Relationships tab — the supplier / customer / junior system.
+// v0.6: Relations tab (renamed from Relationships in v0.9.7) — the
+// supplier / customer / junior system.
 // Shows your current relation (supplier + type + years left, or "No
 // supplier"), the teams you supply, donations, proposals (incoming
 // to accept/decline, outgoing waiting), WANTED marks for every team
@@ -3670,9 +3695,8 @@ function renderCheats(){
 // time. v0.6.6: the research cap is gone entirely. v0.8.0: donation
 // requests are gone — asking another team for money was too easy to
 // abuse (a customer could drain its supplier dry).
-// The same render fills the tab AND the winter-break card's
-// Relationships section (renderGame calls it for the winter box), so
-// both stay in sync.
+// v0.9.7 item 1: this render fills the Relations tab only — the
+// winter-break card no longer repeats the relations section.
 function renderRelationsTab(box){
   if(!box) return;
   const c = room.career; if(!c) return;
@@ -3813,17 +3837,46 @@ function renderRelationsTab(box){
   } else {
     html += `<p class="note">New relations are proposed in the winter break.</p>`;
   }
-  // Incoming / outgoing proposals.
+  // Incoming / outgoing proposals. v0.9.7 item 2: an incoming
+  // proposal can be EDITED (type and/or length) and sent back as
+  // a counter-proposal — no rejection cooldown for countering,
+  // and the answer comes next round. One edit round: a counter-
+  // proposal shows what changed and is accept/decline only.
+  const editKindsFor = p => {
+    if(p.kind === "customer") return ["customer"];
+    if(p.kind === "junior") return ["junior", "renew"];
+    if(p.kind === "renew"){
+      const cu = teamById(p.customer_team_id);
+      return cu && cu.sup_stage === 1 ? ["renew", "junior"] : ["renew"];
+    }
+    return [];
+  };
+  const editKindLabel = k => k === "customer" ? "Customer deal"
+    : k === "junior" ? "Junior team" : "Renew current deal";
+  const counterNote = p => p.edited && p.original
+    ? ` <span class="note">(Counter-proposal — originally: ${esc(proposalText({...p, kind: p.original.kind, years: p.original.years}))})</span>`
+    : "";
   if(incoming.length){
     html += `<h3>Proposals waiting for you</h3>` + incoming.map(p => {
       const proposer = teamById(p.proposer_team_id);
-      return `<div class="bar-row"><b>${proposer ? teamNameHtml(proposer) : "?"}</b> proposes: ${esc(proposalText(p))} <button data-rel-respond="accept" data-proposal-id="${p.id}">Accept</button> <button class="secondary" data-rel-respond="decline" data-proposal-id="${p.id}">Decline</button></div>`;
+      const kinds = p.edited ? [] : editKindsFor(p);
+      const editBox = kinds.length
+        ? ` <button class="secondary" data-rel-edit-toggle data-proposal-id="${p.id}">Edit proposal</button>` +
+          `<div class="rel-edit-box hidden" data-proposal-id="${p.id}"><span class="note">Counter with:</span> ` +
+          `<select class="rel-edit-kind">${kinds.map(k => `<option value="${k}"${k === p.kind ? " selected" : ""}>${editKindLabel(k)}</option>`).join("")}</select> ` +
+          `<select class="rel-edit-years">${[1, 2, 3, 4].map(y => `<option${y === p.years ? " selected" : ""}>${y}</option>`).join("")}</select> yrs ` +
+          `<button data-rel-edit-send data-proposal-id="${p.id}">Send counter-proposal</button> ` +
+          `<span class="note">Countering carries no rejection cooldown — the answer comes next round.</span></div>`
+        : "";
+      return `<div class="bar-row"><b>${proposer ? teamNameHtml(proposer) : "?"}</b> proposes: ${esc(proposalText(p))}${counterNote(p)} <button data-rel-respond="accept" data-proposal-id="${p.id}">Accept</button> <button class="secondary" data-rel-respond="decline" data-proposal-id="${p.id}">Decline</button>${editBox}</div>`;
     }).join("");
   }
   if(outgoing.length){
     html += `<h3>Your proposals — waiting</h3>` + outgoing.map(p => {
       const target = teamById(p.target_team_id);
-      return `<div class="bar-row">Waiting for <b>${target ? teamNameHtml(target) : "?"}</b>: ${esc(proposalText(p))}</div>`;
+      const waitNote = p.edited && target && target.is_ai
+        ? ` <span class="note">— counter-proposal sent; they answer next round.</span>` : "";
+      return `<div class="bar-row">Waiting for <b>${target ? teamNameHtml(target) : "?"}</b>: ${esc(proposalText(p))}${counterNote(p)}${waitNote}</div>`;
     }).join("");
   }
   // v0.6.6: WANTED marks — for EVERY team you supply (customers
@@ -3999,6 +4052,19 @@ function renderRelationsTab(box){
   };
   box.querySelectorAll("[data-rel-respond]").forEach(b => b.onclick = () =>
     send({type:"respond_relation", proposal_id: b.dataset.proposalId, accept: b.dataset.relRespond === "accept"}));
+  // v0.9.7 item 2: the proposal editor — toggle the inline
+  // counter-proposal controls, then send the edited terms.
+  box.querySelectorAll("[data-rel-edit-toggle]").forEach(b => b.onclick = () => {
+    const ed = box.querySelector(`.rel-edit-box[data-proposal-id="${b.dataset.proposalId}"]`);
+    if(ed) ed.classList.toggle("hidden");
+  });
+  box.querySelectorAll("[data-rel-edit-send]").forEach(b => b.onclick = () => {
+    const ed = box.querySelector(`.rel-edit-box[data-proposal-id="${b.dataset.proposalId}"]`);
+    if(!ed) return;
+    const kind = ed.querySelector(".rel-edit-kind").value;
+    const years = parseInt(ed.querySelector(".rel-edit-years").value, 10);
+    send({type:"edit_relation", proposal_id: b.dataset.proposalId, kind, years});
+  });
   box.querySelectorAll("[data-rel-wanted-add]").forEach(b => b.onclick = () => {
     const target = b.dataset.targetTeam;
     const sel = box.querySelector(`.rel-wanted-driver[data-target-team="${target}"]`);
@@ -4221,7 +4287,24 @@ function renderTabs(){
     f2List.map(marketRowCondensed).join("") + `</table></div></div>` +
     `</div>`;
   const roundsNow = roundsPerSeason(c);
+  // v0.9.7 item 3c: drivers who asked THIS team for a secret
+  // meeting — accept to set the meeting up (then sign them here
+  // as usual), or decline. Requests expire if left unanswered.
+  const meetingReqs = c.my_meeting_requests || [];
+  const meetingReqHtml = meetingReqs.length
+    ? `<h3 class="market-group">Drivers asking to meet you</h3>` +
+      meetingReqs.map(r => {
+        const d = driverById(r.driver_id);
+        const cur = d && d.team_id ? teamById(d.team_id) : null;
+        const where = !d ? "" : d.status === "tr" ? `T&R at ${cur ? esc(cur.name) : "?"}`
+          : d.status === "f1" ? `racing for ${cur ? esc(cur.name) : "?"}`
+          : "a free agent";
+        return `<div class="bar-row"><b>${d ? driverNameHtml(d.name, cur ? cur.colour : null, 0, !!cur, cur ? cur.colour : null, d.gender) : esc(r.driver || "?")}</b> (${where}) has requested a secret meeting about <b>Seat ${r.seat}</b>. <button data-meeting-respond="accept" data-request-id="${r.id}">Accept meeting</button> <button class="secondary" data-meeting-respond="decline" data-request-id="${r.id}">Decline</button></div>`;
+      }).join("") +
+      `<p class="note">Accepting sets the secret meeting up ($0.50M setup when the driver is under contract elsewhere — the usual leak risk applies); then sign them from the lists below as usual.</p>`
+    : "";
   $("market-box").innerHTML =
+    meetingReqHtml +
     `<p class="note">${isWB
       ? "Winter break: tap a button to add an APPROACH for this round — there is no limit on approaches, but they cost money: $0.50M for the first, doubling each time ($0.50M, $1.00M, $2.00M… total per round); re-signing your own expired drivers is free. Submit from the winter-break card, then hit NEXT: drivers say which teams they will sign for, you rank your acceptances, and a driver wanted by two teams picks by their own preference (best-placed team first)."
       : `Signing is free — no upfront cost. If a seat is occupied, breaking that driver's contract costs (rounds left × salary ÷ ${roundsNow}) + $3.0M; an empty seat is free. A driver's MV is their salary per season, paid after each race. Pick 1–4 contract years when you sign. T&R drivers are paid in full and add +25% to research each. There is no cap on T&R drivers — but every driver beyond the first 2 costs an exponential fine per race ($0.5M for the 3rd, $1.5M/race for the 3rd+4th), shown in the sign pop-up before you commit. 🎓 Academy: add a free-agent or F2 driver aged 25 or under to your Driver Academy — the team pays 1/3 of their salary, they weigh your offers more heavily, and their rating grows faster; the first 3 academy drivers are free of the academy fine. Poaching another team's driver costs that driver's break fee. Poaching an academy junior from another team costs half their salary term + $1.0M. Driver perf is hidden when the chart is off.`}</p>` +
@@ -4235,6 +4318,9 @@ function renderTabs(){
     pendingSign = { driver_id: b.dataset.sign, target: b.dataset.target, seat: b.dataset.seat ? parseInt(b.dataset.seat) : null, wb: isWB };
     renderTabs();
   });
+  // v0.9.7 item 3c: answer a driver's meeting request.
+  document.querySelectorAll("[data-meeting-respond]").forEach(b => b.onclick = () =>
+    send({type:"respond_driver_meeting", request_id: b.dataset.requestId, accept: b.dataset.meetingRespond === "accept"}));
   // v0.9.6 item 2: a card name opens the market pop-up (the seat
   // buttons live there now).
   document.querySelectorAll("[data-market-driver]").forEach(b => b.onclick = () => {
@@ -4448,9 +4534,12 @@ function renderTabs(){
   // v0.9.6 item 3: one unified table for every season. Checked
   // (the default), the checkbox truncates it to the last 5
   // seasons including the current one; unchecked, every game
-  // season and every real season back to 2000 shows.
+  // season and every real season back to 2000 shows. v0.9.7 J10:
+  // the 5 are the most recent CALENDAR years — a young career
+  // fills the rest with pre-career real seasons (a career in
+  // 2028 shows 2028, 2027, 2026, 2025, 2024).
   const rowFor = y => y >= 2026 ? gameYearRow(y) : realYearRow(y);
-  const histYears = histRecentOnly ? gameYears.slice(0, 5) : allYears;
+  const histYears = histRecentOnly ? allYears.slice(0, 5) : allYears;
   const hist = `<label class="hist-filter"><input type="checkbox" id="hist-recent-only"${histRecentOnly ? " checked" : ""}> Last 5 seasons only</label>` +
     histTable(histYears.map(rowFor).join("")) +
     `<p class="note">Tap a race to see its full qualifying + race tables. Real seasons before this career show each race's podium.</p>`;
