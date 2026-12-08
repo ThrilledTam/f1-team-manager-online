@@ -92,6 +92,8 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
                                               # a poach needs an agreed
                                               # secret meeting first
     request_meeting {driver_id, target, bribe?}  # v0.8.0: a secret meeting
+    respond_driver_meeting {request_id, accept}  # v0.9.7 item 3c: answer a
+                                              # driver's own meeting request
                                               # with a driver under contract
                                               # (or in an academy) with
                                               # another team, before poaching
@@ -122,6 +124,9 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
                                           # winter break: customer / junior /
                                           # upgrade / downgrade / end / renew
     respond_relation {proposal_id, accept}     # winter break: answer a proposal
+    edit_relation {proposal_id, kind, years}  # v0.9.7 item 2: counter-edit
+                                          # a proposal's terms; the answer
+                                          # comes next round
     break_relation {other_team_id}            # v0.6.6: unilateral break, any
                                           # time — $2.0M/yr, 3-round notice
     set_wanted   {driver_id, reward, target_team_id?}  # mark a market driver
@@ -171,6 +176,9 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
                                           # team's bot traits (1-2) +
                                           # aggression (1-5)
     cheat_team_traits_toggle {on}      # v0.9.5 item 3: Team Traits toggle
+    cheat_bot_vote {team_id, delta}    # v0.9.7 item 4: set a bot team's
+                                          # calendar vote (delta null =
+                                          # formula); locks after the vote
     cheat_driver {driver_id, rating}      # v0.7.4: set a driver's rating
     cheat_retirements {on}             # v0.7.5: master 'Custom Driver Retirements'
                                           # toggle (top of the cheats menu)
@@ -799,7 +807,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.6"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.7"}
 
 
 @app.get("/api/saves")
@@ -1377,6 +1385,7 @@ async def ws_endpoint(ws: WebSocket):
                     await broadcast(room)
 
             elif mtype in ("donate", "propose_relation", "respond_relation",
+                           "edit_relation",
                            "break_relation", "set_wanted", "remove_wanted",
                            "promote_junior_driver", "force_junior_lineup"):
                 # v0.6: team relationships. Donations, WANTED marks and
@@ -1407,6 +1416,14 @@ async def ws_endpoint(ws: WebSocket):
                         ok, why = game.respond_relation(
                             career, team["id"], msg.get("proposal_id"),
                             msg.get("accept"))
+                    elif mtype == "edit_relation":
+                        # v0.9.7 item 2: counter-edit a proposal's
+                        # terms (type and/or length) and send it
+                        # back — no cooldown, the answer comes
+                        # next round.
+                        ok, why = game.edit_relation_proposal(
+                            career, team["id"], msg.get("proposal_id"),
+                            msg.get("kind"), msg.get("years", 2), rng=rng)
                     elif mtype == "break_relation":
                         ok, why = game.break_relation(
                             career, team["id"], msg.get("other_team_id"))
@@ -1447,6 +1464,7 @@ async def ws_endpoint(ws: WebSocket):
                            "reg_adapt", "sign_driver", "sign_tr",
                            "swap_driver", "promote_tr", "release_driver",
                            "advance", "request_meeting", "activity",
+                           "respond_driver_meeting",
                            "winter_offers", "winter_next", "wb_pick",
                            "calendar_vote"):
                 if not room["started"] or not career:
@@ -1502,6 +1520,14 @@ async def ws_endpoint(ws: WebSocket):
                             career, team["id"], msg.get("driver_id"),
                             (target.get("kind"), target.get("seat")),
                             msg.get("bribe", 0.0), rng=rng)
+                    elif mtype == "respond_driver_meeting":
+                        # v0.9.7 item 3c: answer a driver's own
+                        # secret-meeting request (accepting sets
+                        # the meeting up; the signing then goes
+                        # through the Driver Market as usual).
+                        ok, why = game.respond_driver_meeting(
+                            career, team["id"], msg.get("request_id"),
+                            msg.get("accept"), rng=rng)
                     elif mtype == "activity":
                         # v0.8.1: an activity with one of your drivers
                         # (any happiness level; unhappy drivers may
@@ -1597,6 +1623,7 @@ async def ws_endpoint(ws: WebSocket):
                            "cheat_force_join", "cheat_force_leave",
                            "cheat_swap_team",
                            "cheat_traits", "cheat_team_traits_toggle",
+                           "cheat_bot_vote",
                            "assistant_toggle"):
                 # v0.7.4: Notes and the cheats menu. Notes work between
                 # races and in the winter break (the tab is on the
@@ -1713,6 +1740,19 @@ async def ws_endpoint(ws: WebSocket):
                             career, msg.get("team_id"),
                             msg.get("traits") or [],
                             msg.get("aggression", 3))
+                        if not ok:
+                            await send_error(ws, why)
+                        else:
+                            await ws.send_json({"type": "action", "action": mtype,
+                                                "ok": True, "message": why})
+                            await broadcast(room)
+                            await ws.send_json({"type": "cheat_state",
+                                                "cheat": game.cheat_state(career)})
+                    elif mtype == "cheat_bot_vote":
+                        # v0.9.7 item 4: set (or clear, delta null)
+                        # one bot team's calendar vote.
+                        ok, why = game.cheat_set_bot_vote(
+                            career, msg.get("team_id"), msg.get("delta"))
                         if not ok:
                             await send_error(ws, why)
                         else:
