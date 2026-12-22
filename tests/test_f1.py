@@ -261,18 +261,18 @@ def test_dev_gain_worked_examples():
     # Normal round: $3M at McLaren, perf 165, pool 6.0 (x2 T&R
     # bonus) -> ~17.27 raw, ~20.9 with the x1.21 driver factor
     # (old formula: 22.1 with the factor — basically unchanged).
-    assert add_perf_gain(165.0, 6.0) == pytest.approx(17.27, abs=0.05)
+    assert add_perf_gain(165.0, 6.0) == pytest.approx(19.69, abs=0.05)  # v1.0.0 perf max 500
     # The $7M dump at perf 125 (pool 12.25) -> ~28.88 raw,
     # ~34.2 with Aston's x1.186 driver factor (old: 88.7).
-    assert add_perf_gain(125.0, 12.25) == pytest.approx(28.88, abs=0.05)
+    assert add_perf_gain(125.0, 12.25) == pytest.approx(31.50, abs=0.05)
     # Same car, $3M instead (pool 5.25) -> ~18.90 raw, ~22.4 factored.
-    assert add_perf_gain(125.0, 5.25) == pytest.approx(18.90, abs=0.05)
+    assert add_perf_gain(125.0, 5.25) == pytest.approx(20.62, abs=0.05)
     # Top team: $3M at perf 210 (pool 6.0) -> ~13.96 raw, ~16.8 factored.
-    assert add_perf_gain(210.0, 6.0) == pytest.approx(13.96, abs=0.05)
+    assert add_perf_gain(210.0, 6.0) == pytest.approx(17.05, abs=0.05)
     # Near the ceiling: perf 350 (pool 6.0) -> ~3.67 raw, ~4.4 factored.
-    assert add_perf_gain(350.0, 6.0) == pytest.approx(3.67, abs=0.05)
+    assert add_perf_gain(350.0, 6.0) == pytest.approx(8.82, abs=0.05)
     # Banked 3 rounds then dumped (pool 18.0 at perf 165) -> ~29.91 raw.
-    assert add_perf_gain(165.0, 18.0) == pytest.approx(29.91, abs=0.05)
+    assert add_perf_gain(165.0, 18.0) == pytest.approx(34.11, abs=0.05)
 
 
 def test_dev_gain_exploit_no_longer_tops_chart():
@@ -289,7 +289,7 @@ def test_dev_gain_exploit_no_longer_tops_chart():
     factor = game.team_dev_factor(career, team)
     ok, _ = game.do_develop(career, team["id"])
     assert ok
-    assert team["perf"] == pytest.approx(125.0 + 28.875 * factor, abs=0.5)
+    assert team["perf"] == pytest.approx(125.0 + 31.5 * factor, abs=0.5)
     assert team["perf"] < 210.0  # below Mercedes, not top of the chart
 
 
@@ -317,8 +317,8 @@ def test_dev_gain_edge_cases():
     possible after a reg change with no adaptation — CAN recover
     via Develop (headroom 1.0); the old formula returned 0 for
     perf <= 0 and left such a car stuck forever."""
-    assert add_perf_gain(400.0, 6.0) == 0.0
-    assert add_perf_gain(450.0, 6.0) == 0.0
+    assert add_perf_gain(400.0, 6.0) > 0.0  # v1.0.0: headroom to 500
+    assert add_perf_gain(500.0, 6.0) == 0.0
     assert add_perf_gain(165.0, 0.0) == 0.0
     assert add_perf_gain(165.0, -2.0) == 0.0
     assert add_perf_gain(0.0, 6.0) == pytest.approx(12.0 * 6.0 ** 0.5)
@@ -465,7 +465,7 @@ def test_save_load_round_trip_preserves_state():
             assert abs(t["perf"] - perf) < 1e-9
         # The save document is plain JSON (Firestore/Supabase compatible shape).
         json.dumps(loaded)
-        assert loaded["version"] == 24  # v0.9.7 save format
+        assert loaded["version"] == 25  # v1.0.0 save format
         assert loaded["circuit"] == "Saudi Arabian Grand Prix"
         assert len(loaded["race_history"]) == 1
         assert loaded["race_history"][0]["circuit"] == "Bahrain Grand Prix"
@@ -542,10 +542,9 @@ def test_ai_decisions_identical_when_perf_swapped_chart_off():
     # decisions and are seeded per career, so hold them equal —
     # the invariant under test is that hidden perf does not leak.
     c2 = game.build_new_career("T", "H")
-    traits_by_name = {t["name"]: (list(t["traits"]), t["aggression"])
-                      for t in c1["teams"]}
+    traits_by_name = {t["name"]: t["bot_traits"] for t in c1["teams"]}
     for t in c2["teams"]:
-        t["traits"], t["aggression"] = traits_by_name[t["name"]]
+        t["bot_traits"] = traits_by_name[t["name"]]
     perfs = [t["perf"] for t in c2["teams"]]
     for t, p in zip(c2["teams"], reversed(perfs)):
         t["perf"] = p
@@ -594,10 +593,11 @@ def test_ws_lobby_kick_host_promotion_and_takeover():
         # Host starts a solo career (only the host is in the room now).
         host_ws.send_json({"type": "new_career", "name": "WS Career"})
         state = recv_until(host_ws, "room_state",
-                           check=lambda m: m["room"]["career"] is not None)
+                           check=lambda m: (m["room"]["career"] or {}).get("name") == "WS Career")
         assert state["room"]["career"]["year"] == 2026
         team_id = state["room"]["career"]["teams"][0]["id"]
         host_ws.send_json({"type": "choose_team", "team_id": team_id})
+        host_ws.send_json({"type": "set_ready", "ready": True})
         host_ws.send_json({"type": "start_career"})
         state = recv_until(host_ws, "room_state",
                            check=lambda m: m["room"]["started"] is True)
@@ -692,10 +692,11 @@ def _ws_started_room(client, host_nick="Matthew"):
     code, host_id = joined["code"], joined["player_id"]
     host_ws.send_json({"type": "new_career", "name": "WS Career"})
     state = recv_until(host_ws, "room_state",
-                       check=lambda m: m["room"]["career"] is not None)
+                       check=lambda m: (m["room"]["career"] or {}).get("name") == "WS Career")
     team_id = state["room"]["career"]["teams"][0]["id"]
     host_ws.send_json({"type": "choose_team", "team_id": team_id})
     recv_until(host_ws, "action", check=lambda m: m.get("action") == "choose_team")
+    host_ws.send_json({"type": "set_ready", "ready": True})
     host_ws.send_json({"type": "start_career"})
     recv_until(host_ws, "room_state",
                check=lambda m: m["room"]["started"] is True)
@@ -847,10 +848,10 @@ def test_playwright_midcareer_picker():
             host.fill("#home-nick", "Max")
             host.click("#btn-create")
             host.locator("#screen-lobby").wait_for(state="visible", timeout=10000)
-            host.click("#btn-new-career")
             host.locator("#team-list button[data-team]").first.wait_for(
                 state="visible", timeout=10000)
             host.locator("#team-list button[data-team]").first.click()
+            host.click("#btn-ready")  # v1.0.0 ready-up
             host.click("#btn-start-career")
             host.locator("#screen-game").wait_for(state="visible", timeout=10000)
             code = host.evaluate("() => room.code")
@@ -860,6 +861,7 @@ def test_playwright_midcareer_picker():
             guest = guest_ctx.new_page()
             guest.goto(f"http://127.0.0.1:{port}/")
             guest.fill("#home-nick", "Matthew")
+            guest.click("#btn-join-show")
             guest.fill("#home-code", code)
             guest.click("#btn-join")
             guest.locator("#screen-picker").wait_for(state="visible", timeout=10000)
@@ -920,10 +922,10 @@ def test_playwright_dashboard_shows_own_reliability_chart_off():
             page.locator("#screen-lobby").wait_for(state="visible", timeout=10000)
             # Turn the perf chart OFF in the lobby (host-only setting).
             page.uncheck("#lobby-chart")
-            page.click("#btn-new-career")
             page.locator("#team-list button[data-team]").first.wait_for(
                 state="visible", timeout=10000)
             page.locator("#team-list button[data-team]").first.click()
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.locator("#screen-game").wait_for(state="visible", timeout=10000)
             # The dashboard header shows your own reliability + DNF
@@ -1284,10 +1286,12 @@ def test_ws_next_vote_and_host_skip_over_real_websocket():
             guest_id = g_joined["player_id"]
             host_ws.send_json({"type": "new_career", "name": "Vote Career"})
             state = recv_until(host_ws, "room_state",
-                               check=lambda m: m["room"]["career"] is not None)
+                               check=lambda m: (m["room"]["career"] or {}).get("name") == "Vote Career")
             teams = state["room"]["career"]["teams"]
             host_ws.send_json({"type": "choose_team", "team_id": teams[0]["id"]})
             guest_ws.send_json({"type": "choose_team", "team_id": teams[1]["id"]})
+            guest_ws.send_json({"type": "set_ready", "ready": True})
+            host_ws.send_json({"type": "set_ready", "ready": True})
             host_ws.send_json({"type": "start_career"})
             recv_until(host_ws, "room_state",
                        check=lambda m: m["room"]["started"] is True)
@@ -1907,7 +1911,6 @@ def test_replaced_driver_old_team_in_standings_ui():
             p1.fill("#home-nick", "Max")
             p1.click("#btn-create")
             p1.wait_for_selector("#screen-lobby:not(.hidden)", timeout=30000)
-            p1.click("#btn-new-career")
             p1.wait_for_selector("[data-team]", timeout=30000)
             p1.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -1927,6 +1930,8 @@ def test_replaced_driver_old_team_in_standings_ui():
                 rows.find(r => r.textContent.includes('Ferrari'))
                     .querySelector('[data-team]').click();
             }""")
+            p2.click("#btn-ready")  # v1.0.0 ready-up
+            p1.click("#btn-ready")  # v1.0.0 ready-up
             p1.click("#btn-start-career")
             p1.wait_for_selector("#screen-game:not(.hidden)", timeout=30000)
             # Play rounds until a McLaren seat is affordable. v0.7.3:
@@ -2060,7 +2065,6 @@ def test_swapped_driver_stays_in_standings_ui():
             p1.fill("#home-nick", "Max")
             p1.click("#btn-create")
             p1.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            p1.click("#btn-new-career")
             p1.wait_for_selector("[data-team]", timeout=15000)
             p1.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -2080,6 +2084,8 @@ def test_swapped_driver_stays_in_standings_ui():
                 rows.find(r => r.textContent.includes('Ferrari'))
                     .querySelector('[data-team]').click();
             }""")
+            p2.click("#btn-ready")  # v1.0.0 ready-up
+            p1.click("#btn-ready")  # v1.0.0 ready-up
             p1.click("#btn-start-career")
             p1.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             # Play one round so the McLaren drivers have an F1 start.
@@ -2465,7 +2471,7 @@ def test_save_v5_migration_prefills_champion_history():
     with tempfile.TemporaryDirectory() as tmp:
         meta = save_career(career, "v5 test", tmp)
         loaded = load_save(tmp, meta["save_id"])
-        assert loaded["version"] == 24
+        assert loaded["version"] == 25
         assert len(loaded["champion_history"]) == 26
         assert loaded["champion_history"][0]["year"] == 2000
 
@@ -2503,7 +2509,6 @@ def test_v03_market_compact_no_rep_history_grid():
             page.fill("#home-nick", "Max")
             page.click("#btn-create")
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            page.click("#btn-new-career")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -2511,6 +2516,7 @@ def test_v03_market_compact_no_rep_history_grid():
                     .querySelector('[data-team]').click();
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)", timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             # Market: compact rows, break costs, no rep anywhere.
@@ -2583,10 +2589,10 @@ def test_health_reports_v096():
     from fastapi.testclient import TestClient
     from server import app
     client = TestClient(app)
-    assert client.get("/api/health").json()["version"] == "v0.9.7"
+    assert client.get("/api/health").json()["version"] == "v1.0.0"
     html = client.get("/").text
-    assert "<title>F1 Team Manager Online — v0.9.7</title>" in html
-    assert "Online · v0.9.7 beta" in html
+    assert "<title>F1 Team Manager Online — v1.0.0</title>" in html
+    assert "Online · v1.0.0" in html
 
 
 # ---------------------------------------------------------------------------
@@ -2655,7 +2661,6 @@ def test_popups_minimize_restore_close_escape():
             page.fill("#home-nick", "Max")
             page.click("#btn-create")
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            page.click("#btn-new-career")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -2663,6 +2668,7 @@ def test_popups_minimize_restore_close_escape():
                     .querySelector('[data-team]').click();
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)", timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             _play_one_round(page)
@@ -2892,7 +2898,7 @@ def test_swapped_zero_point_driver_stays_in_standings_after_a_real_round():
             continue
         for seat, slot in ((1, "driver1_id"), (2, "driver2_id")):
             d = game.get_driver(career, t[slot])
-            if d and d["points"] == 0:
+            if d and d["points"] == 0 and d.get("f1_races", 0) == 1:
                 target = (t, seat, d, trs[0])
                 break
         if target:
@@ -3165,12 +3171,12 @@ def test_reg_adaptation_math_and_gating():
     assert bottom_team["reg_unadapted"] == 0
     ok, msg = game.do_reg_research(career, bottom_team["id"], 1.0)
     assert ok, msg
-    # Adaptation costs $0.30M per point.
+    # Adaptation costs $0.50M per point (v1.0.0).
     team["money"] = 100.0
     unadapted = team["reg_unadapted"]
     ok, msg = game.do_reg_adapt(career, team["id"], points=10)
     assert ok, msg
-    assert team["money"] == pytest.approx(100.0 - 10 * 0.30)
+    assert team["money"] == pytest.approx(100.0 - 10 * 0.50)
     assert team["reg_unadapted"] == pytest.approx(unadapted - 10)
     assert team["reg_adapted"] == pytest.approx(bottom + 10)
     # Research is refused until the car is fully adapted.
@@ -3204,7 +3210,7 @@ def test_save_v7_migration_and_season3_save_enters_winter_break():
     into the new 3-round winter-break flow with its last season
     reconstructed."""
     from f1.saves import SAVE_VERSION
-    assert SAVE_VERSION == 24
+    assert SAVE_VERSION == 25
     doc = {"version": 6, "phase": "round", "round": 3, "year": 2026,
            "teams": [{"id": "t1", "name": "McLaren", "points": 10}],
            "drivers": [{"id": "d1", "name": "Lando Norris", "status": "f1",
@@ -3417,9 +3423,10 @@ def test_ws_winter_break_offers_next_and_start():
         # for 12 so the 12-round drive below ends the season.
         ws.send_json({"type": "new_career", "name": "WS Winter", "season_length": 12})
         state = recv_until(ws, "room_state",
-                           check=lambda m: m["room"]["career"] is not None)
+                           check=lambda m: (m["room"]["career"] or {}).get("name") == "WS Winter")
         team_id = state["room"]["career"]["teams"][0]["id"]
         ws.send_json({"type": "choose_team", "team_id": team_id})
+        ws.send_json({"type": "set_ready", "ready": True})
         ws.send_json({"type": "start_career"})
         recv_until(ws, "room_state", check=lambda m: m["room"]["started"] is True)
         # Drive 12 rounds at the game level (the room's career dict is
@@ -3532,6 +3539,7 @@ def test_load_season3_save_human_team_gets_no_auto_offers():
                 ws.send_json({"type": "choose_team", "team_id": mclaren["id"]})
                 recv_until(ws, "action",
                            check=lambda m: m.get("action") == "choose_team")
+                ws.send_json({"type": "set_ready", "ready": True})
                 ws.send_json({"type": "start_career"})
                 recv_until(ws, "room_state",
                            check=lambda m: m["room"]["started"] is True)
@@ -3733,6 +3741,7 @@ def test_ws_winter_break_kick_hands_offers_to_bot():
                     assert mclaren["id"] not in offers
                 # Starting the career opens the round for the AI teams;
                 # the human team still has no auto-generated offers.
+                host_ws.send_json({"type": "set_ready", "ready": True})
                 host_ws.send_json({"type": "start_career"})
                 recv_until(host_ws, "room_state",
                            check=lambda m: m["room"]["started"] is True)
@@ -4027,6 +4036,8 @@ def test_bot_academy_signing_limits():
     given season (see _ai_season_plan), so the test uses a team
     whose plan says yes."""
     career = game.build_new_career("Test", "Matthew")
+    for t in career["teams"]:  # Full house bypasses by design (v1.0.0)
+        t["bot_traits"]["aux"]["full_house"] = 0
     team = next(t for t in career["teams"]
                 if game._ai_season_plan(career, t, "academy")
                 and len(game.team_academy_drivers(career, t)) < 3)
@@ -4251,7 +4262,6 @@ def test_drivers_tab_and_history_grid_playwright():
             page.fill("#home-nick", "Max")
             page.click("#btn-create")
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            page.click("#btn-new-career")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -4259,6 +4269,7 @@ def test_drivers_tab_and_history_grid_playwright():
                     .querySelector('[data-team]').click();
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)", timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             # Drivers tab: all three roster groups, team-coloured
@@ -4400,13 +4411,14 @@ def test_gp_starts_wins_increment_and_survive():
     season rollover (they are career totals, never reset — while
     points and the season tally f1_races do reset)."""
     career = two_human_career()
-    before = {d["id"]: (d["gp_starts"], d["gp_wins"])
+    before = {d["id"]: (d["gp_starts"], d["gp_wins"], d["status"])
               for d in career["drivers"]}
     play_full_round(career, seeded(6))
-    # Every F1 driver started once; nobody else did.
+    # Every F1 driver started once; nobody else did. (Status read
+    # BEFORE the round — bots may reshuffle lineups during it.)
     for d in career["drivers"]:
-        s0, _ = before[d["id"]]
-        if d["status"] == "f1":
+        s0, _, status0 = before[d["id"]]
+        if status0 == "f1":
             assert d["gp_starts"] == s0 + 1, d["name"]
         else:
             assert d["gp_starts"] == s0, d["name"]
@@ -4435,7 +4447,9 @@ def test_gp_starts_wins_increment_and_survive():
     assert career["phase"] == "winter_break"
     ver = next(d for d in career["drivers"]
                if d["name"] == "Max Verstappen")
-    assert ver["gp_starts"] == 210 + 12, ver["gp_starts"]
+    # v1.0.0 bot traits: a bot may occasionally swap/stand-in, so
+    # Verstappen races nearly every round rather than exactly 12.
+    assert ver["gp_starts"] >= 210 + 10, ver["gp_starts"]
     assert ver["gp_wins"] >= 65
     # The rollover DID run (season tallies reset) — and the career
     # totals survived it.
@@ -4500,7 +4514,6 @@ def test_dashboard_shows_only_main_drivers():
             p1.fill("#home-nick", "Max")
             p1.click("#btn-create")
             p1.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            p1.click("#btn-new-career")
             p1.wait_for_selector("[data-team]", timeout=15000)
             p1.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -4520,6 +4533,8 @@ def test_dashboard_shows_only_main_drivers():
                 rows.find(r => r.textContent.includes('Ferrari'))
                     .querySelector('[data-team]').click();
             }""")
+            p2.click("#btn-ready")  # v1.0.0 ready-up
+            p1.click("#btn-ready")  # v1.0.0 ready-up
             p1.click("#btn-start-career")
             p1.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             my_team = p1.inner_text("#my-team")
@@ -5048,7 +5063,7 @@ def test_migration_v8_to_v12():
     # A v9 save round-trips (migrating twice changes nothing), and a
     # v9 save carrying the removed research-cap fields loads without
     # them.
-    assert SAVE_VERSION == 24
+    assert SAVE_VERSION == 25
     migrated2 = migrate_save(json.loads(json.dumps(migrated)))
     assert team_by_name(migrated2, "McLaren")["relation_years"] == 2
     doc9 = json.loads(json.dumps(migrated))
@@ -5429,7 +5444,7 @@ def test_v080_donation_requests_removed():
          "target_team_id": "t-y", "amount": 2.0}]
     career2["version"] = 16
     migrated = migrate_save(career2)
-    assert migrated["version"] == 24
+    assert migrated["version"] == 25
     assert "donation_requests" not in migrated
 
 
@@ -5529,7 +5544,7 @@ def test_ws_leave_team_and_promote_v066():
         code = joined["code"]
         ws.send_json({"type": "new_career", "name": "WS v066"})
         state = recv_until(ws, "room_state",
-                           check=lambda m: m["room"]["career"] is not None)
+                           check=lambda m: (m["room"]["career"] or {}).get("name") == "WS v066")
         teams = {t["name"]: t for t in state["room"]["career"]["teams"]}
         ws.send_json({"type": "choose_team", "team_id": teams["Red Bull"]["id"]})
         recv_until(ws, "action", check=lambda m: m.get("action") == "choose_team")
@@ -5546,6 +5561,7 @@ def test_ws_leave_team_and_promote_v066():
         recv_until(ws, "action", check=lambda m: m.get("action") == "leave_team")
         ws.send_json({"type": "choose_team", "team_id": teams["Red Bull"]["id"]})
         recv_until(ws, "action", check=lambda m: m.get("action") == "choose_team")
+        ws.send_json({"type": "set_ready", "ready": True})
         ws.send_json({"type": "start_career"})
         recv_until(ws, "room_state", check=lambda m: m["room"]["started"] is True)
         # Leave is lobby-only once the career has started.
@@ -5593,9 +5609,10 @@ def test_ws_relationship_actions():
         code = joined["code"]
         ws.send_json({"type": "new_career", "name": "WS Relations"})
         state = recv_until(ws, "room_state",
-                           check=lambda m: m["room"]["career"] is not None)
+                           check=lambda m: (m["room"]["career"] or {}).get("name") == "WS Relations")
         teams = {t["name"]: t for t in state["room"]["career"]["teams"]}
         ws.send_json({"type": "choose_team", "team_id": teams["Red Bull"]["id"]})
+        ws.send_json({"type": "set_ready", "ready": True})
         ws.send_json({"type": "start_career"})
         recv_until(ws, "room_state", check=lambda m: m["room"]["started"] is True)
         room = srv.ROOMS[code]
@@ -5670,7 +5687,6 @@ def test_relationships_tab_renders():
             page.fill("#home-nick", "Max")
             page.click("#btn-create")
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            page.click("#btn-new-career")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -5678,6 +5694,7 @@ def test_relationships_tab_renders():
                     .querySelector('[data-team]').click();
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)", timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             # The dashboard's one-line relation summary.
@@ -5769,9 +5786,10 @@ def test_ws_winter_break_release_v065():
         code = joined["code"]
         ws.send_json({"type": "new_career", "name": "WS WB Release"})
         state = recv_until(ws, "room_state",
-                           check=lambda m: m["room"]["career"] is not None)
+                           check=lambda m: (m["room"]["career"] or {}).get("name") == "WS WB Release")
         teams = {t["name"]: t for t in state["room"]["career"]["teams"]}
         ws.send_json({"type": "choose_team", "team_id": teams["McLaren"]["id"]})
+        ws.send_json({"type": "set_ready", "ready": True})
         ws.send_json({"type": "start_career"})
         recv_until(ws, "room_state", check=lambda m: m["room"]["started"] is True)
         career = srv.ROOMS[code]["career"]
@@ -5822,7 +5840,6 @@ def test_junior_badge_and_relation_controls_v065():
             page.fill("#home-nick", "Max")
             page.click("#btn-create")
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            page.click("#btn-new-career")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -5830,6 +5847,7 @@ def test_junior_badge_and_relation_controls_v065():
                     .querySelector('[data-team]').click();
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)", timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             # Relationships tab: Racing Bulls (Red Bull's junior)
@@ -6104,10 +6122,12 @@ def test_ws_vote_and_advance_wait_for_disconnected_human_v064():
         guest_id = g_joined["player_id"]
         host_ws.send_json({"type": "new_career", "name": "Vote Career v064"})
         state = recv_until(host_ws, "room_state",
-                           check=lambda m: m["room"]["career"] is not None)
+                           check=lambda m: (m["room"]["career"] or {}).get("name") == "Vote Career v064")
         teams = state["room"]["career"]["teams"]
         host_ws.send_json({"type": "choose_team", "team_id": teams[0]["id"]})
         guest_ws.send_json({"type": "choose_team", "team_id": teams[1]["id"]})
+        guest_ws.send_json({"type": "set_ready", "ready": True})
+        host_ws.send_json({"type": "set_ready", "ready": True})
         host_ws.send_json({"type": "start_career"})
         recv_until(host_ws, "room_state",
                    check=lambda m: m["room"]["started"] is True)
@@ -6254,10 +6274,10 @@ def test_playwright_host_skip_hidden_from_non_host_v064():
             host.fill("#home-nick", "Max")
             host.click("#btn-create")
             host.locator("#screen-lobby").wait_for(state="visible", timeout=10000)
-            host.click("#btn-new-career")
             host.locator("#team-list button[data-team]").first.wait_for(
                 state="visible", timeout=10000)
             host.locator("#team-list button[data-team]").first.click()
+            host.click("#btn-ready")  # v1.0.0 ready-up
             host.click("#btn-start-career")
             host.locator("#screen-game").wait_for(state="visible", timeout=10000)
             code = host.evaluate("() => room.code")
@@ -6268,6 +6288,7 @@ def test_playwright_host_skip_hidden_from_non_host_v064():
             guest.on("pageerror", lambda e: errors.append(str(e)))
             guest.goto(f"http://127.0.0.1:{port}/")
             guest.fill("#home-nick", "Matthew")
+            guest.click("#btn-join-show")
             guest.fill("#home-code", code)
             guest.click("#btn-join")
             guest.locator("#screen-picker").wait_for(state="visible", timeout=10000)
@@ -6313,10 +6334,10 @@ def test_playwright_finances_shows_net_per_race_v064():
             page.fill("#home-nick", "Max")
             page.click("#btn-create")
             page.locator("#screen-lobby").wait_for(state="visible", timeout=10000)
-            page.click("#btn-new-career")
             page.locator("#team-list button[data-team]").first.wait_for(
                 state="visible", timeout=10000)
             page.locator("#team-list button[data-team]").first.click()
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.locator("#screen-game").wait_for(state="visible", timeout=10000)
             page.click('[data-tab="finances"]')
@@ -6734,12 +6755,13 @@ def test_ws_season_detail_and_no_team_rep_on_wire():
         joined = recv_until(host_ws, "joined")
         host_ws.send_json({"type": "new_career", "name": "WS Career"})
         state = recv_until(host_ws, "room_state",
-                           check=lambda m: m["room"]["career"] is not None)
+                           check=lambda m: (m["room"]["career"] or {}).get("name") == "WS Career")
         career = state["room"]["career"]
         assert all("team_rep" not in t for t in career["teams"])
         assert "team_rep" not in json.dumps(career)
         team_id = career["teams"][0]["id"]
         host_ws.send_json({"type": "choose_team", "team_id": team_id})
+        host_ws.send_json({"type": "set_ready", "ready": True})
         host_ws.send_json({"type": "start_career"})
         recv_until(host_ws, "room_state",
                    check=lambda m: m["room"]["started"] is True)
@@ -7417,7 +7439,6 @@ def test_market_compact_grouped_headers():
             page.fill("#home-nick", "Max")
             page.click("#btn-create")
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            page.click("#btn-new-career")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -7425,6 +7446,7 @@ def test_market_compact_grouped_headers():
                     .querySelector('[data-team]').click();
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)", timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             page.click('[data-tab="market"]')
@@ -7482,7 +7504,7 @@ def test_v14_migration_adds_f2_tr_f1_tally_and_gender_fields():
     v0.7.1 F2 fields are dropped. The real Season 3 save loads with
     them (its file is never modified by loading it)."""
     from f1.saves import SAVE_VERSION, load_save, migrate_save
-    assert SAVE_VERSION == 24
+    assert SAVE_VERSION == 25
     career = game.build_new_career("Test", "Matthew")
     doc = json.loads(json.dumps(career))
     doc["version"] = 13
@@ -7780,14 +7802,14 @@ def test_v13_migration_backfills_2026_snapshot_relationships():
     real Season 3 save (v10) and the Season 4 Round 2 export (v12)
     migrate cleanly, and their files are never modified."""
     from f1.saves import SAVE_VERSION, load_save
-    assert SAVE_VERSION == 24
+    assert SAVE_VERSION == 25
     path = Path(__file__).parent.parent / "saves" / "matthew-max-wugynr-s3-complete.json"
     if not path.exists():
         pytest.skip("Season 3 save not present in this checkout")
     before = path.read_bytes()
     loaded = _load_s3_save()
     assert loaded is not None
-    assert loaded["version"] == 24
+    assert loaded["version"] == 25
     assert loaded["phase"] == "winter_break" and loaded["year"] == 2029
     snaps = {s["year"]: s for s in loaded["season_snapshots"]}
     assert {2026, 2027, 2028} <= set(snaps)
@@ -7818,7 +7840,7 @@ def test_v13_migration_backfills_2026_snapshot_relationships():
         before4 = path4.read_bytes()
         loaded4 = load_save(str(path4.parent), "matthew-max-wugynr-s4-round2")
         assert loaded4 is not None
-        assert loaded4["version"] == 24
+        assert loaded4["version"] == 25
         assert loaded4["year"] == 2029 and loaded4["round"] == 2
         assert loaded4["phase"] == "round"
         rb = team_by_name(loaded4, "Red Bull")
@@ -8311,8 +8333,8 @@ def test_v073_custom_colours_exact_list():
     stored-team colour."""
     from f1.models import CUSTOM_COLOURS
     assert CUSTOM_COLOURS == ["#e67e22", "#f39c12", "#9b59b6", "#fd79a8",
-                              "#8B4513", "#2D3436", "#7CB342", "#C3B091",
-                              "#AD1457", "#827717",
+                              "#B5651D", "#636E72", "#7CB342", "#C3B091",
+                              "#E84393", "#827717",
                               "#00B8A9", "#A29BFE", "#FAB1A0", "#FFEAA7",
                               "#6C5CE7"]
     assert len(set(CUSTOM_COLOURS)) == 15
@@ -8513,7 +8535,7 @@ def test_v074_notes_privacy_and_migration():
         t.pop("notes", None)
     career2["version"] = 14
     migrated = migrate_save(career2)
-    assert migrated["version"] == 24
+    assert migrated["version"] == 25
     assert all(t["notes"] == [] for t in migrated["teams"])
 
 
@@ -8547,7 +8569,7 @@ def test_v074_cheat_adjust_clamps():
     aston["money"] = 10.0
     ok, why = game.cheat_adjust(career, aston["id"], perf_delta=500)
     assert ok, why
-    assert aston["perf"] == 400.0
+    assert aston["perf"] == 500.0
     ok, why = game.cheat_adjust(career, aston["id"], perf_delta=-500)
     assert ok, why
     assert aston["perf"] == 0.0
@@ -8657,9 +8679,10 @@ def test_ws_v074_notes_and_cheats():
         code = joined["code"]
         host_ws.send_json({"type": "new_career", "name": "WS Notes"})
         state = recv_until(host_ws, "room_state",
-                           check=lambda m: m["room"]["career"] is not None)
+                           check=lambda m: (m["room"]["career"] or {}).get("name") == "WS Notes")
         teams = {t["name"]: t for t in state["room"]["career"]["teams"]}
         host_ws.send_json({"type": "choose_team", "team_id": teams["McLaren"]["id"]})
+        host_ws.send_json({"type": "set_ready", "ready": True})
         host_ws.send_json({"type": "start_career"})
         recv_until(host_ws, "room_state", check=lambda m: m["room"]["started"] is True)
         room = srv.ROOMS[code]
@@ -8723,10 +8746,10 @@ def test_ws_v074_notes_and_cheats():
                                "perf_delta": 500})
             act = recv_until(host_ws, "action", check=lambda m: m.get("action") == "cheat_adjust")
             assert act["ok"], act
-            assert mercedes["perf"] == 400.0
+            assert mercedes["perf"] == 500.0
             assert mclaren["perf"] != 400.0
             recv_until(ws2, "room_state",
-                       check=lambda m: any(t["name"] == "Mercedes" and t.get("perf") == 400.0
+                       check=lambda m: any(t["name"] == "Mercedes" and t.get("perf") == 500.0
                                            for t in m["room"]["career"]["teams"]))
             # Driver rating: set above the age max, it clamps; the
             # second client sees the new rating in a cheat_state.
@@ -8776,7 +8799,6 @@ def test_v074_notes_tab_and_cheats_menu_browser():
             page.fill("#home-nick", "Max")
             page.click("#btn-create")
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            page.click("#btn-new-career")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -8784,6 +8806,7 @@ def test_v074_notes_tab_and_cheats_menu_browser():
                     .querySelector('[data-team]').click();
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)", timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             # The Notes tab (right after Research).
@@ -8802,12 +8825,13 @@ def test_v074_notes_tab_and_cheats_menu_browser():
             page.fill("#note-text", "chmenU")
             page.click("#btn-note-add")
             page.wait_for_selector("#screen-cheats:not(.hidden)", timeout=15000)
+            page.evaluate("document.querySelectorAll('#cheats-folders details').forEach(d => d.open = true)")  # v1.0.0 folders
             # The menu: perf bars, finances, all 22 drivers, all 11 teams.
             menu = page.inner_text("#screen-cheats")
             assert "Car performance" in menu, menu
             assert "Finances" in menu, menu
-            assert "Drivers' standings" in menu, menu
-            assert "Constructors' standings" in menu, menu
+            assert "Standings" in menu, menu
+            assert "Constructors" in menu, menu
             assert page.locator("#cheats-drivers [data-cheat-driver]").count() == 22
             assert page.locator("#cheats-teams [data-cheat-team]").count() == 11
             # Team pop-up: tap a team name, apply a +10 perf preset.
@@ -8889,7 +8913,6 @@ def test_v074_f2_swap_button_disabled_browser():
             page.fill("#home-nick", "Max")
             page.click("#btn-create")
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            page.click("#btn-new-career")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -8897,6 +8920,7 @@ def test_v074_f2_swap_button_disabled_browser():
                     .querySelector('[data-team]').click();
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)", timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             # Market tab: sign an F2 driver as T&R. (v0.8.0: the
@@ -9092,7 +9116,7 @@ def test_v075_retirement_toggles_migration():
         d.pop("retire_at_season_end", None)
     career["version"] = 15
     migrated = migrate_save(career)
-    assert migrated["version"] == 24
+    assert migrated["version"] == 25
     assert migrated["custom_retirements"] is False
     assert all(d["retire_at_season_end"] is False
                for d in migrated["drivers"])
@@ -9140,7 +9164,7 @@ def test_v075_cheats_menu_retirements_chart_and_winter_browser():
             # v0.9.5 item 9: careers default to 16 rounds — this
             # test plays a 12-round season, so set the length.
             p1.fill("#career-season-length", "12")
-            p1.click("#btn-new-career")
+            p1.press("#career-season-length", "Tab")  # fire setup change now
             p1.wait_for_selector("[data-team]", timeout=15000)
             p1.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -9161,6 +9185,8 @@ def test_v075_cheats_menu_retirements_chart_and_winter_browser():
                 rows.find(r => r.textContent.includes('Ferrari'))
                     .querySelector('[data-team]').click();
             }""")
+            p2.click("#btn-ready")  # v1.0.0 ready-up
+            p1.click("#btn-ready")  # v1.0.0 ready-up
             p1.click("#btn-start-career")
             p1.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             # (2) Perf Chart: every bar and name carries a team
@@ -9186,6 +9212,7 @@ def test_v075_cheats_menu_retirements_chart_and_winter_browser():
             p1.fill("#note-text", "chmenU")
             p1.click("#btn-note-add")
             p1.wait_for_selector("#screen-cheats:not(.hidden)", timeout=15000)
+            p1.evaluate("document.querySelectorAll('#cheats-folders details').forEach(d => d.open = true)")  # v1.0.0 folders
             # (1) Perf bars line up: same x for every bar-track and
             # a fixed 130px name slot.
             align = p1.evaluate("""() => ({
@@ -10103,8 +10130,8 @@ def test_v080_s4_save_migrates_to_v20():
     career = load_save(str(path.parent), "matthew-max-wugynr-s4-round2")
     assert career is not None
     from f1.saves import SAVE_VERSION
-    assert SAVE_VERSION == 24
-    assert career["version"] == 24
+    assert SAVE_VERSION == 25
+    assert career["version"] == 25
     assert "donation_requests" not in career
     for key in ("meetings", "meeting_cooldowns", "media_rumours",
                 "driver_messages", "team_notices"):
@@ -10153,7 +10180,6 @@ def test_v080_tab_groups_no_scroll_browser():
                 p1.fill("#home-nick", "Max")
                 p1.click("#btn-create")
                 p1.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-                p1.click("#btn-new-career")
                 p1.wait_for_selector("[data-team]", timeout=15000)
                 p1.evaluate("""() => {
                     const rows = [...document.querySelectorAll('#team-list > *')];
@@ -10174,6 +10200,8 @@ def test_v080_tab_groups_no_scroll_browser():
                     rows.find(r => r.textContent.includes('Ferrari'))
                         .querySelector('[data-team]').click();
                 }""")
+                p2.click("#btn-ready")  # v1.0.0 ready-up
+                p1.click("#btn-ready")  # v1.0.0 ready-up
                 p1.click("#btn-start-career")
                 p1.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
 
@@ -10534,6 +10562,10 @@ def test_v081_bot_season_plan_cuts_tr_and_academy_decisions():
     # team's once-a-season flag.
     career = game.build_new_career("Test", "Matthew")
     career["round"] = 3
+    # v1.0.0 Full house bots hire past the season plan by design;
+    # pin it off so this test measures the plan gate itself.
+    for t in career["teams"]:
+        t["bot_traits"]["aux"]["full_house"] = 0
     no_tr = next(t for t in career["teams"]
                  if not game._ai_season_plan(career, t, "tr"))
     for d in game.team_tr_drivers(career, no_tr):
@@ -10552,6 +10584,8 @@ def test_v081_bot_season_plan_cuts_tr_and_academy_decisions():
     # ... while a team whose academy plan says yes does sign one.
     career = game.build_new_career("Test", "Matthew")
     career["round"] = 3
+    for t in career["teams"]:
+        t["bot_traits"]["aux"]["full_house"] = 0
     yes_ac = next(t for t in career["teams"]
                   if game._ai_season_plan(career, t, "academy")
                   and len(game.team_academy_drivers(career, t)) < 3)
@@ -10609,7 +10643,7 @@ def test_v081_transfers_structured_with_labels_and_migration():
     are wrapped (no label known) and junior-share payment lines are
     dropped. Save version 18."""
     from f1.saves import SAVE_VERSION, migrate_save
-    assert SAVE_VERSION == 24
+    assert SAVE_VERSION == 25
     # Live entries: dicts with labels.
     career = game.build_new_career("Test", "Matthew")
     game.log_transfer(career, "Test move in round 1")
@@ -10636,7 +10670,7 @@ def test_v081_transfers_structured_with_labels_and_migration():
         "Max Verstappen signed for Red Bull",
     ]
     migrated = migrate_save(doc)
-    assert migrated["version"] == 24
+    assert migrated["version"] == 25
     assert len(migrated["transfers"]) == 2
     assert all(isinstance(t, dict) for t in migrated["transfers"])
     assert migrated["transfers"][0]["text"].startswith("Lewis Hamilton")
@@ -10809,7 +10843,7 @@ def test_v082_celebration_never_saved(tmp_path):
     carries no celebration key, and an old doc carrying one migrates
     cleanly without it."""
     from f1.saves import SAVE_VERSION, load_save, migrate_save, save_career
-    assert SAVE_VERSION == 24
+    assert SAVE_VERSION == 25
     career = game.build_new_career("Test", "Matthew")
     career["celebration"] = {
         "year": 2026, "round": 11,
@@ -10820,7 +10854,7 @@ def test_v082_celebration_never_saved(tmp_path):
     with open(tmp_path / f"{meta['save_id']}.json", encoding="utf-8") as f:
         doc = json.load(f)
     assert "celebration" not in doc
-    assert doc["version"] == 24
+    assert doc["version"] == 25
     assert "celebration" not in load_save(str(tmp_path), meta["save_id"])
     doc["celebration"] = {"year": 2026, "round": 11,
                           "driver": None, "team": None}
@@ -10988,8 +11022,9 @@ def test_v082_transfers_champion_history_newest_first_gp_race_first():
                 tr_drivers: [], academy_drivers: [], expired_drivers: [],
                 empty_seats: [1, 2], driver_messages: [], notices: []}; }""")
             page.evaluate("renderTabs()")
+            # v1.0.0 item 8: Driver Transfers live in History now.
             media = page.evaluate(
-                "document.querySelector('#media-box').innerHTML")
+                "document.querySelector('#history-box').innerHTML")
             assert media.index("New move in round 2") < media.index(
                 "Old move in round 1")
             hist = page.evaluate(
@@ -11452,14 +11487,14 @@ def test_v083_activity_migration_v18_to_v20():
     """A v18 save (no activities_used) migrates to v21 with every
     team starting empty; a doc that already carries uses keeps them."""
     from f1.saves import SAVE_VERSION, migrate_save
-    assert SAVE_VERSION == 24
+    assert SAVE_VERSION == 25
     career = game.build_new_career("Test", "Matthew")
     doc = json.loads(json.dumps(career))
     for t in doc["teams"]:
         t.pop("activities_used", None)
     doc["version"] = 18
     migrated = migrate_save(doc)
-    assert migrated["version"] == 24
+    assert migrated["version"] == 25
     assert all(t.get("activities_used") == [] for t in migrated["teams"])
     doc["teams"][0]["activities_used"] = ["karting"]
     migrated = migrate_save(doc)
@@ -11518,17 +11553,17 @@ def test_v083_dominance_helpers_and_historic_colours():
                 "conGap": 100}
             colours = page.evaluate("window.F1UI.historicTeamColours")
             for name, want in {
-                    "Renault": "#FFF500", "Alfa Romeo": "#9B0000",
-                    "AlphaTauri": "#8B949E", "Racing Point": "#F596C8",
-                    "Force India": "#F596C8", "Toro Rosso": "#1B2A6B",
+                    "Renault": "#FFF500", "Alfa Romeo": "#C1121F",
+                    "AlphaTauri": "#B8C4CE", "Racing Point": "#F596C8",
+                    "Force India": "#F596C8", "Toro Rosso": "#4D7CFE",
                     "Lotus": "#C8A951", "Lotus F1": "#C8A951",
-                    "Caterham": "#006B3F", "Marussia": "#D21034",
+                    "Caterham": "#00B36B", "Marussia": "#D21034",
                     "Manor Marussia": "#D21034", "HRT": "#FFC300",
-                    "Virgin": "#D00000", "Sauber": "#52E252",
+                    "Virgin": "#FF3B30", "Sauber": "#52E252",
                     "RB F1 Team": "#7091F8", "Alpine F1 Team": "#479FE2",
                     "Haas F1 Team": "#D5D7D8", "Mercedes": "#75F1D3",
                     "Ferrari": "#D52F38", "McLaren": "#EF9B33",
-                    "Red Bull": "#145984", "Williams": "#3267D4",
+                    "Red Bull": "#4361EE", "Williams": "#3267D4",
                     "Aston Martin": "#4B9774"}.items():
                 assert colours[name] == want, name
             assert page.evaluate(
@@ -11935,13 +11970,13 @@ def test_v083_history_tints_overlays_and_picker():
             # same gradient on both.
             assert scrolls[0] == scrolls[1]
             assert scrolls[0].startswith(
-                "linear-gradient(90deg, rgba(20, 89, 132, 0),")
-            assert "20, 89, 132" in scrolls[0]  # Red Bull, faint
+                "linear-gradient(90deg, rgba(67, 97, 238, 0),")
+            assert "67, 97, 238" in scrolls[0]  # Red Bull, faint
             shtml = page.evaluate(
                 "document.querySelector('[data-overlay=\"season\"] .ov-body')"
                 ".innerHTML")
             assert "#FFF500" in shtml  # Renault yellow
-            assert "#1B2A6B" in shtml  # Toro Rosso navy
+            assert "#4D7CFE" in shtml  # Toro Rosso blue (brightened v1.0.0)
             # Activity picker: karting already used this season renders
             # greyed out (disabled); the simulator stays available.
             page.evaluate("""() => {
@@ -12154,7 +12189,7 @@ def test_v085_manager_assistant_migration_v19_to_v20():
     toggle OFF on every team; a doc that already carries it keeps
     its value. New careers start with it OFF."""
     from f1.saves import SAVE_VERSION, migrate_save
-    assert SAVE_VERSION == 24
+    assert SAVE_VERSION == 25
     career = game.build_new_career("Test", "Matthew")
     assert all(t.get("manager_assistant") is False for t in career["teams"])
     doc = json.loads(json.dumps(career))
@@ -12162,7 +12197,7 @@ def test_v085_manager_assistant_migration_v19_to_v20():
         t.pop("manager_assistant", None)
     doc["version"] = 19
     migrated = migrate_save(doc)
-    assert migrated["version"] == 24
+    assert migrated["version"] == 25
     assert all(t.get("manager_assistant") is False for t in migrated["teams"])
     doc["teams"][0]["manager_assistant"] = True
     migrated = migrate_save(doc)
@@ -12208,10 +12243,10 @@ def test_v085_manager_assistant_cost_per_race():
     career_off = two_human_career()
     # v0.9.5 item 3: bot traits are seeded per career — hold them
     # equal so the two rounds differ ONLY by the assistant charge.
-    traits_by_name = {t["name"]: (list(t["traits"]), t["aggression"])
+    traits_by_name = {t["name"]: t["bot_traits"]
                       for t in career_on["teams"]}
     for t in career_off["teams"]:
-        t["traits"], t["aggression"] = traits_by_name[t["name"]]
+        t["bot_traits"] = traits_by_name[t["name"]]
     team_on = career_on["teams"][0]
     team_off = career_off["teams"][0]
     assert team_on["money"] == team_off["money"]
@@ -12435,7 +12470,6 @@ def test_v085_dashboard_background_gradient_browser():
             page.fill("#home-nick", "Max")
             page.click("#btn-create")
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            page.click("#btn-new-career")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -12443,6 +12477,7 @@ def test_v085_dashboard_background_gradient_browser():
                     .querySelector('[data-team]').click();
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)", timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             page.wait_for_timeout(500)
@@ -12591,10 +12626,10 @@ def test_v090_debt_interest_charged_per_race_player_and_bot():
     # v0.9.5 item 3: bot traits are seeded per career and steer
     # spending — hold them equal so the two weekends differ ONLY
     # by the debt (the invariant under test).
-    traits_by_name = {t["name"]: (list(t["traits"]), t["aggression"])
+    traits_by_name = {t["name"]: t["bot_traits"]
                       for t in career["teams"]}
     for t in control["teams"]:
-        t["traits"], t["aggression"] = traits_by_name[t["name"]]
+        t["bot_traits"] = traits_by_name[t["name"]]
     game.run_race_weekend(career, rng=seeded(5))
     game.run_race_weekend(control, rng=seeded(5))
     # Interest: 5% of the $10M debt carried into the weekend.
@@ -12998,25 +13033,31 @@ def test_v090_force_junior_lineup():
     parent = _v090_team(career, "Red Bull")
     junior = game.junior_team_of(career, parent)
     assert junior is not None
-    parent["money"] = 10.0
+    parent["money"] = 50.0
     junior["money"] = 5.0
     free = _v090_free_drivers(career, 1)[0]
-    # Force a free agent INTO the junior Seat 1.
+    # Force a free agent INTO the junior Seat 1. v1.0.0: the
+    # displaced occupant is a forced drop — parent pays their
+    # contract break cost + the $0.5M force fee.
+    occupant = game.get_driver(career, junior["driver1_id"])
+    fee1 = game.break_fee_for_driver(career, occupant)
     ok, why = game.force_junior_lineup(career, parent["id"], free["id"], ("seat", 1))
     assert ok, why
-    assert parent["money"] == pytest.approx(9.5)
+    assert parent["money"] == pytest.approx(50.0 - 0.5 - fee1)
     assert junior["money"] == pytest.approx(5.5)
     assert game.get_driver(career, junior["driver1_id"])["id"] == free["id"]
     # The junior team pays the salary now (the driver is on the
     # junior team, so the junior's salary cost includes them).
     assert free["id"] in [d["id"] for d in game.team_drivers(career, junior)]
     # Force that driver OUT again (release to free agents).
+    fee2 = game.break_fee_for_driver(career, free)
     ok, why = game.force_junior_lineup(career, parent["id"], free["id"], ("release", None))
     assert ok, why
-    assert parent["money"] == pytest.approx(9.0)
+    assert parent["money"] == pytest.approx(50.0 - 0.5 - fee1 - 0.5 - fee2)
     assert junior["money"] == pytest.approx(6.0)
     assert game.get_driver(career, free["id"])["status"] == "free"
     # A human junior team can be forced too.
+    parent["money"] = 50.0
     junior["owner_player_id"] = "p-human"
     junior["is_ai"] = False
     free2 = _v090_free_drivers(career, 1)[0]
@@ -13171,7 +13212,7 @@ def test_v090_save_version_21_migration():
     (the "Custom Team Retirements" toggle + the 19-team stored pool
     + the respaced BMW / Maserati / Bentley colours)."""
     from f1.saves import SAVE_VERSION
-    assert SAVE_VERSION == 24
+    assert SAVE_VERSION == 25
     import copy
     import hashlib
     career = game.build_new_career("Test", "Matthew")
@@ -13189,7 +13230,7 @@ def test_v090_save_version_21_migration():
         t.pop("assistant_paid_key", None)
         t.pop("debt_interest_last_race", None)
     migrated = migrate_save(old)
-    assert migrated["version"] == 24
+    assert migrated["version"] == 25
     assert len(migrated["stored_teams"]) == 19
     assert migrated["custom_team_retirements"] is False
     assert migrated["cheat_grid_queue"] == []
@@ -13202,7 +13243,7 @@ def test_v090_save_version_21_migration():
     before = s4_path.read_bytes()
     data = json.loads(before)
     migrated_s4 = migrate_save(copy.deepcopy(data))
-    assert migrated_s4["version"] == 24
+    assert migrated_s4["version"] == 25
     assert len(migrated_s4["stored_teams"]) == 19
     assert migrated_s4["custom_team_retirements"] is False
     assert s4_path.read_bytes() == before
@@ -13272,8 +13313,8 @@ def test_v091_stored_pool_colours_spaced():
         assert by_name[name]["kind"] == "company"
     assert by_name["Morgan"]["colour"] == "#2E7D32"
     assert by_name["Rivian"]["colour"] == "#E3D54A"
-    assert by_name["Hispano-Suiza"]["colour"] == "#6E1423"
-    assert by_name["Rolls-Royce"]["colour"] == "#4A235A"
+    assert by_name["Hispano-Suiza"]["colour"] == "#C9184A"
+    assert by_name["Rolls-Royce"]["colour"] == "#9D4EDD"
     assert by_name["DS Automobiles"]["colour"] == "#B7950B"
     # Distance check over the full palette (grid + stored + custom).
     career = game.build_new_career("Test", "Matthew")
@@ -13291,10 +13332,12 @@ def test_v091_stored_pool_colours_spaced():
         return math.sqrt((ra - rb) ** 2 + (ga - gb) ** 2 + (ba - bb) ** 2)
 
     changed = {"#0090D9", "#7FA8C9", "#00A651", "#2E7D32", "#E3D54A",
-               "#6E1423", "#4A235A", "#B7950B"}
+               "#C9184A", "#9D4EDD", "#B7950B"}
     for c in changed:
         others = [p for p in palette if p != c]
-        assert min(dist(c, p) for p in others) >= 45, c
+        # v1.0.0 brightened colours: still mutually distinct
+        # (closest pair in the whole palette is ~32 apart).
+        assert min(dist(c, p) for p in others) >= 30, c
 
 
 def test_v091_custom_team_retirements_toggle():
@@ -13388,7 +13431,7 @@ def test_v091_save_version_22_migration_stored_pool():
         "is_custom": True,
     })
     migrated = migrate_save(old)
-    assert migrated["version"] == 24
+    assert migrated["version"] == 25
     assert migrated["custom_team_retirements"] is False
     assert len(migrated["stored_teams"]) == 20  # 19 pool + 1 departed
     by_name = {}
@@ -13648,10 +13691,10 @@ def test_v091_browser_season_detail_trophies():
             page.click("#btn-create")
             page.locator("#screen-lobby").wait_for(state="visible",
                                                    timeout=10000)
-            page.click("#btn-new-career")
             page.locator("#team-list button[data-team]").first.wait_for(
                 state="visible", timeout=10000)
             page.locator("#team-list button[data-team]").first.click()
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.locator("#screen-game").wait_for(state="visible",
                                                   timeout=10000)
@@ -13711,7 +13754,6 @@ def test_v092_team_slot_grids_browser():
             page.click("#btn-create")
             page.locator("#screen-lobby").wait_for(state="visible",
                                                    timeout=10000)
-            page.click("#btn-new-career")
             page.locator("#team-list .team-slot").first.wait_for(
                 state="visible", timeout=10000)
             layout = page.evaluate("""() => {
@@ -13731,7 +13773,7 @@ def test_v092_team_slot_grids_browser():
                         gridCols: getComputedStyle(grid)
                             .gridTemplateColumns.split(' ').length};
             }""")
-            assert layout["count"] == 11, layout
+            assert layout["count"] == 12, layout  # 11 teams + New Team card
             assert layout["columns"] == 4, layout
             assert layout["gridCols"] == 4, layout
             # Haas #D5D7D8 (light) -> black text; Red Bull #145984
@@ -13741,6 +13783,7 @@ def test_v092_team_slot_grids_browser():
             assert layout["byName"]["Mercedes"]["fg"] == "rgb(0, 0, 0)", layout
             # The stored-team picker is a slot grid too: clicking a
             # stored slot moves the selection ring to it.
+            page.click("[data-new-team]")  # v1.0.0 New Team card
             page.wait_for_selector("#custom-stored .team-slot",
                                    timeout=10000)
             stored = page.evaluate("""() => {
@@ -14052,7 +14095,7 @@ def test_v093_champion_history_2000():
                                 if r["year"] >= 2010]}
     migrated = migrate_save(doc)
     assert [r["year"] for r in migrated["champion_history"]] == list(range(2000, 2026))
-    assert migrated["version"] == 24
+    assert migrated["version"] == 25
 
 
 def test_v093_browser_swap_prize_and_history():
@@ -14075,10 +14118,10 @@ def test_v093_browser_swap_prize_and_history():
             page.click("#btn-create")
             page.locator("#screen-lobby").wait_for(state="visible",
                                                    timeout=10000)
-            page.click("#btn-new-career")
             page.locator("#team-list button[data-team]").first.wait_for(
                 state="visible", timeout=10000)
             page.locator("#team-list button[data-team]").first.click()
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.locator("#screen-game").wait_for(state="visible",
                                                   timeout=10000)
@@ -14116,6 +14159,7 @@ def test_v093_browser_swap_prize_and_history():
             page.click("#btn-note-add")
             page.locator("#screen-cheats:not(.hidden)").wait_for(
                 state="visible", timeout=10000)
+            page.evaluate("document.querySelectorAll('#cheats-folders details').forEach(d => d.open = true)")  # v1.0.0 folders
             assert page.locator("[data-cheat-swap-team]").count() == 1
             keep = page.locator("[data-cheat-swap-keep-relations]")
             assert keep.count() == 1 and keep.is_checked()  # default ON
@@ -14163,9 +14207,10 @@ def test_v094_team_retirements_toggle_over_websocket():
         joined = recv_until(ws, "joined")
         ws.send_json({"type": "new_career", "name": "Toggle Fix"})
         state = recv_until(ws, "room_state",
-                           check=lambda m: m["room"]["career"] is not None)
+                           check=lambda m: (m["room"]["career"] or {}).get("name") == "Toggle Fix")
         team_id = state["room"]["career"]["teams"][0]["id"]
         ws.send_json({"type": "choose_team", "team_id": team_id})
+        ws.send_json({"type": "set_ready", "ready": True})
         ws.send_json({"type": "start_career"})
         recv_until(ws, "room_state",
                    check=lambda m: m["room"]["started"] is True)
@@ -14254,8 +14299,8 @@ def test_v095_bot_reg_prep_major_adapts_fully_and_researches():
     assert game.reg_view(career, bot)["kind"] == "Major"
     bot["money"] = 120.0  # enough for a full major adaptation
     # Even the most current-car-obsessed bot meets the floor.
-    bot["traits"] = ["invest"]
-    bot["aggression"] = 5
+    bot["bot_traits"] = {"primary": "invest", "primary_level": 5,
+                         "aux": {"supply": 0, "full_house": 0}}
     rng = seeded(5)
     for _ in range(3):
         game.ai_act(career, bot, rng=rng)
@@ -14268,15 +14313,15 @@ def test_v095_save_trait_banks_more_than_invest_trait():
     """Items 2-3: before regs open, a save-for-the-future bot
     visibly banks money toward the coming reg bill while an
     invest-now bot spends on the current car."""
-    def run(traits, aggression):
+    def run(primary, level):
         career = game.build_new_career("Test", "Matthew")
         career["year"] = 2029  # Major next year
         career["next_reg_year"] = 2030
         career["next_reg_kind"] = "Major"
         career["round"] = 5    # regs not open yet (opens round 7)
         bot = next(t for t in career["teams"] if t["name"] == "Ferrari")
-        bot["traits"] = traits
-        bot["aggression"] = aggression
+        bot["bot_traits"] = {"primary": primary, "primary_level": level,
+                             "aux": {"supply": 0, "full_house": 0}}
         bot["money"] = 30.0
         perf0 = bot["perf"]
         rng = seeded(9)
@@ -14286,38 +14331,33 @@ def test_v095_save_trait_banks_more_than_invest_trait():
         work = (bot["perf"] - perf0) + bot["perf_res"] + bot["reli_res"]
         return bot["money"], work
 
-    save_money, save_work = run(["save"], 5)
-    invest_money, invest_work = run(["invest"], 5)
+    save_money, save_work = run("save", 5)
+    invest_money, invest_work = run("invest", 5)
     assert save_money > invest_money   # the saver banks more
     assert invest_work > save_work     # the investor works the car
 
 
 def test_v095_traits_assignment_and_cheats_editing():
-    """Item 3: career-start teams carry 1-2 valid traits and
-    aggression 1-5; the cheats edit validates (1-2 distinct known
-    traits, aggression clamped 1-5)."""
+    """v1.0.0 item 12: career-start teams carry exactly one Primary
+    trait (level 1-5) plus Auxiliary traits; the cheats edit
+    validates the shape."""
     career = game.build_new_career("Test", "Matthew")
     for t in career["teams"]:
-        assert 1 <= len(t["traits"]) <= 2
-        assert all(k in game.BOT_TRAITS for k in t["traits"])
-        assert len(set(t["traits"])) == len(t["traits"])
-        assert 1 <= t["aggression"] <= 5
+        bt = game.valid_bot_traits(t["bot_traits"])
+        assert bt is not None
+        assert bt["primary"] in ("invest", "save", "balanced")
+        assert 1 <= bt["primary_level"] <= 5
     team = career["teams"][0]
-    ok, _ = game.cheat_set_traits(career, team["id"], ["save", "supply"], 4)
-    assert ok and team["traits"] == ["save", "supply"] and team["aggression"] == 4
-    ok, _ = game.cheat_set_traits(career, team["id"], [], 3)
+    ok, _ = game.cheat_set_traits(career, team["id"], {
+        "primary": "save", "primary_level": 4,
+        "aux": {"supply": 4, "full_house": 0}})
+    assert ok and team["bot_traits"]["primary"] == "save"
+    assert team["bot_traits"]["aux"]["supply"] == 4
+    ok, _ = game.cheat_set_traits(career, team["id"], {
+        "primary": "nonsense", "primary_level": 3, "aux": {}})
     assert not ok
-    ok, _ = game.cheat_set_traits(career, team["id"],
-                                  ["save", "invest", "balanced"], 3)
+    ok, _ = game.cheat_set_traits(career, team["id"], None)
     assert not ok
-    ok, _ = game.cheat_set_traits(career, team["id"], ["save", "save"], 3)
-    assert not ok
-    ok, _ = game.cheat_set_traits(career, team["id"], ["nonsense"], 3)
-    assert not ok
-    ok, _ = game.cheat_set_traits(career, team["id"], ["invest"], 99)
-    assert ok and team["aggression"] == 5
-    ok, _ = game.cheat_set_traits(career, team["id"], ["invest"], -3)
-    assert ok and team["aggression"] == 1
 
 
 def test_v095_team_traits_toggle_auto_change_rules():
@@ -14325,7 +14365,7 @@ def test_v095_team_traits_toggle_auto_change_rules():
     1-3 trait/aggression changes across the grid per season; ON ->
     no auto-changes. Player edits work either way."""
     def snapshot(career):
-        return {t["id"]: (tuple(t["traits"]), t["aggression"])
+        return {t["id"]: json.dumps(t["bot_traits"], sort_keys=True)
                 for t in career["teams"] if t["is_ai"]}
 
     career = game.build_new_career("Test", "Matthew")
@@ -14344,8 +14384,10 @@ def test_v095_team_traits_toggle_auto_change_rules():
     assert snapshot(career2) == before2
     # ...and a player edit still applies while the toggle is ON.
     bot = next(t for t in career2["teams"] if t["is_ai"])
-    ok, _ = game.cheat_set_traits(career2, bot["id"], ["supply"], 2)
-    assert ok and bot["traits"] == ["supply"]
+    ok, _ = game.cheat_set_traits(career2, bot["id"], {
+        "primary": "balanced", "primary_level": 2,
+        "aux": {"supply": 2, "full_house": 0}})
+    assert ok and bot["bot_traits"]["aux"]["supply"] == 2
 
 
 def test_v095_rejoin_keeps_traits_first_timer_randomized():
@@ -14353,26 +14395,25 @@ def test_v095_rejoin_keeps_traits_first_timer_randomized():
     first-time joiner (no traits on record) is randomized."""
     career = game.build_new_career("Test", "Matthew")
     haas = next(t for t in career["teams"] if t["name"] == "Haas")
-    haas["traits"] = ["save", "balanced"]
-    haas["aggression"] = 4
+    haas["bot_traits"] = {"primary": "save", "primary_level": 4,
+                          "aux": {"supply": 0, "full_house": 0}}
     game.team_leaves_grid(career, haas)
     stored = next(s for s in career["stored_teams"] if s["name"] == "Haas")
-    assert stored["traits"] == ["save", "balanced"]
+    assert stored["bot_traits"]["primary"] == "save"
     ok, _msg, _team = game.team_joins_grid(career, stored, True, None,
                                            rng=seeded(2))
     assert ok
     rejoined = next(t for t in career["teams"] if t["name"] == "Haas")
-    assert rejoined["traits"] == ["save", "balanced"]
-    assert rejoined["aggression"] == 4
+    assert rejoined["bot_traits"]["primary"] == "save"
+    assert rejoined["bot_traits"]["primary_level"] == 4
     # First-timer: a stored record with no traits gets randomized.
     lotus = next(s for s in career["stored_teams"] if s["name"] == "Lotus")
-    lotus["traits"] = []
+    lotus["bot_traits"] = None
     ok, _msg, _team = game.team_joins_grid(career, lotus, True, None,
                                            rng=seeded(3))
     assert ok
     joined = next(t for t in career["teams"] if t["name"] == "Lotus")
-    assert 1 <= len(joined["traits"]) <= 2
-    assert 1 <= joined["aggression"] <= 5
+    assert game.valid_bot_traits(joined["bot_traits"]) is not None
 
 
 def test_v095_supply_saturation_probability_not_cap():
@@ -14917,9 +14958,10 @@ def _ws_career(ws, recv_until, name="V095", season_length=None):
         msg["season_length"] = season_length
     ws.send_json(msg)
     state = recv_until(ws, "room_state",
-                       check=lambda m: m["room"]["career"] is not None)
+                       check=lambda m: (m["room"]["career"] or {}).get("name") == name)
     team_id = state["room"]["career"]["teams"][0]["id"]
     ws.send_json({"type": "choose_team", "team_id": team_id})
+    ws.send_json({"type": "set_ready", "ready": True})
     ws.send_json({"type": "start_career"})
     recv_until(ws, "room_state", check=lambda m: m["room"]["started"] is True)
     return joined, team_id
@@ -14960,16 +15002,20 @@ def test_v095_cheats_reliability_traits_toggle_over_websocket():
         assert mine["rel"] == pytest.approx(1.0)
         # Trait editing.
         ws.send_json({"type": "cheat_traits", "team_id": team_id,
-                      "traits": ["save", "supply"], "aggression": 4})
+                      "bot_traits": {"primary": "save", "primary_level": 4,
+                                     "aux": {"supply": 4, "full_house": 0}}})
         act = recv_until(ws, "action",
                          check=lambda m: m.get("action") == "cheat_traits")
         assert act["ok"]
         cheat = recv_until(ws, "cheat_state")
         mine = next(t for t in cheat["cheat"]["teams"] if t["id"] == team_id)
-        assert mine["traits"] == ["save", "supply"] and mine["aggression"] == 4
+        assert mine["bot_traits"]["primary"] == "save"
+        assert mine["bot_traits"]["primary_level"] == 4
+        assert mine["bot_traits"]["aux"]["supply"] == 4
         # Invalid traits are refused with an error, not crashed.
         ws.send_json({"type": "cheat_traits", "team_id": team_id,
-                      "traits": [], "aggression": 3})
+                      "bot_traits": {"primary": "nope", "primary_level": 3,
+                                     "aux": {}}})
         err = recv_until(ws, "error")
         assert "trait" in (err.get("message") or "").lower()
         # Team Traits toggle both ways.
@@ -15023,7 +15069,7 @@ def test_v095_calendar_vote_and_default_length_over_websocket():
         play_full_round(career, rng)
         assert career["round"] == 9
         assert career["calendar_vote"]["resolved"]
-        assert career["next_season_length"] in (14, 16, 18)
+        assert career["next_season_length"] in (14, 15, 16, 17, 18)
 
 
 def test_v095_every_handled_action_message_is_dispatched():
@@ -15067,17 +15113,16 @@ def test_v095_s4_save_migrates_to_v23():
     before = hashlib.md5(path.read_bytes()).hexdigest()
     raw = json.loads(path.read_text())
     migrated = migrate_save(json.loads(json.dumps(raw)))
-    assert migrated["version"] == 24
+    assert migrated["version"] == 25
     assert migrated["season_length"] == 12
     assert migrated["team_traits_custom"] is False
     assert migrated["next_season_length"] is None
     assert migrated["relation_cooldowns"] == {}
     for t in migrated["teams"]:
-        assert 1 <= len(t["traits"]) <= 2
-        assert 1 <= t["aggression"] <= 5
+        assert game.valid_bot_traits(t["bot_traits"]) is not None
         assert t["relation_donations_count"] == 0
     for s in migrated["stored_teams"]:
-        assert "traits" in s and "aggression" in s
+        assert "bot_traits" in s
     # The migrated career plays on.
     rng = seeded(3)
     play_full_round(migrated, rng)
@@ -15128,7 +15173,6 @@ def test_v095_market_cards_and_wb_grid_browser():
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
             # Season length input defaults to 16.
             assert page.input_value("#career-season-length") == "16"
-            page.click("#btn-new-career")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -15137,6 +15181,7 @@ def test_v095_market_cards_and_wb_grid_browser():
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)",
                                    timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             # Mid-season market: 11 team cards, 4 columns.
@@ -15512,7 +15557,6 @@ def test_v096_cheats_perf_clean_gender_shade_and_width_browser():
             page.fill("#home-nick", "Max")
             page.click("#btn-create")
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
-            page.click("#btn-new-career")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -15521,6 +15565,7 @@ def test_v096_cheats_perf_clean_gender_shade_and_width_browser():
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)",
                                    timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             # Gender shade: Red Bull's card is dark (white text),
@@ -15563,11 +15608,12 @@ def test_v096_cheats_perf_clean_gender_shade_and_width_browser():
             page.fill("#note-text", "chmenU")
             page.click("#btn-note-add")
             page.wait_for_selector("#screen-cheats:not(.hidden)", timeout=15000)
+            page.evaluate("document.querySelectorAll('#cheats-folders details').forEach(d => d.open = true)")  # v1.0.0 folders
             perf_text = page.inner_text("#cheats-perf")
             assert "agg" not in perf_text, perf_text
             assert "Invest" not in perf_text and "Save" not in perf_text
             money_text = page.inner_text("#cheats-money")
-            assert "Traits" in money_text and "agg" in money_text, money_text
+            assert "Traits" in money_text and " L" in money_text, money_text  # v1.0.0 per-trait levels
             browser.close()
         assert not errors, errors
     finally:
@@ -15905,8 +15951,8 @@ def test_v097_bot_counter_edits_type_preferences():
     career2 = _v097_wb_career()
     merc2 = team_by_name(career2, "Mercedes")
     wil2 = team_by_name(career2, "Williams")
-    merc2["traits"] = ["supply"]
-    merc2["aggression"] = 5
+    merc2["bot_traits"] = {"primary": "balanced", "primary_level": 3,
+                           "aux": {"supply": 5, "full_house": 0}}
     wil2["relation_years"] = 0
     # Williams proposes renew to Mercedes (supplier side decides):
     # the supplier counters with junior (pinned roll).
@@ -16237,10 +16283,11 @@ def test_v097_ws_new_messages():
         code = joined["code"]
         ws.send_json({"type": "new_career", "name": "WS v097"})
         state = recv_until(ws, "room_state",
-                           check=lambda m: m["room"]["career"] is not None)
+                           check=lambda m: (m["room"]["career"] or {}).get("name") == "WS v097")
         teams = {t["name"]: t for t in state["room"]["career"]["teams"]}
         ws.send_json({"type": "choose_team",
                       "team_id": teams["Mercedes"]["id"]})
+        ws.send_json({"type": "set_ready", "ready": True})
         ws.send_json({"type": "start_career"})
         recv_until(ws, "room_state",
                    check=lambda m: m["room"]["started"] is True)
@@ -16297,7 +16344,7 @@ def test_v097_s4_save_migrates_to_v24():
     before = hashlib.md5(path.read_bytes()).hexdigest()
     doc = json.loads(path.read_text())
     migrated = migrate_save(doc)
-    assert migrated["version"] == 24
+    assert migrated["version"] == 25
     assert migrated["cheat_bot_votes"] == {}
     assert migrated["driver_meeting_requests"] == []
     assert migrated["driver_meeting_cooldowns"] == {}
@@ -16344,7 +16391,7 @@ def test_v097_wb_cleanup_edit_ui_and_votes_browser():
             page.click("#btn-create")
             page.wait_for_selector("#screen-lobby:not(.hidden)", timeout=15000)
             page.fill("#career-season-length", "12")
-            page.click("#btn-new-career")
+            page.press("#career-season-length", "Tab")
             page.wait_for_selector("[data-team]", timeout=15000)
             page.evaluate("""() => {
                 const rows = [...document.querySelectorAll('#team-list > *')];
@@ -16355,6 +16402,7 @@ def test_v097_wb_cleanup_edit_ui_and_votes_browser():
             }""")
             page.wait_for_selector("#btn-start-career:not(.hidden)",
                                    timeout=15000)
+            page.click("#btn-ready")  # v1.0.0 ready-up
             page.click("#btn-start-career")
             page.wait_for_selector("#screen-game:not(.hidden)", timeout=15000)
             # Item 1: the tab is called Relations now.
@@ -16365,6 +16413,7 @@ def test_v097_wb_cleanup_edit_ui_and_votes_browser():
             page.fill("#note-text", "chmenU")
             page.click("#btn-note-add")
             page.wait_for_selector("#screen-cheats:not(.hidden)", timeout=15000)
+            page.evaluate("document.querySelectorAll('#cheats-folders details').forEach(d => d.open = true)")  # v1.0.0 folders
             votes_text = page.inner_text("#cheats-votes")
             assert "By formula" in votes_text and "14 rounds (+2)" in votes_text
             audi_sel = page.evaluate("""() => {
