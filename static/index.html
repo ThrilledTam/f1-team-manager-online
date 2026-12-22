@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>F1 Team Manager Online — v0.9.7</title>
+<title>F1 Team Manager Online — v1.0.0</title>
 <style>
   * { box-sizing: border-box; }
   html, body { overflow-x: hidden; }
@@ -21,7 +21,61 @@
      both fire the same standard click handler; touch-action avoids double-tap
      zoom / double-firing on mobile). */
   button { background:#238636; color:#fff; border:0; border-radius:8px; padding:10px 16px; font-size:16px; cursor:pointer; margin:4px 4px 4px 0; min-height:44px; min-width:44px; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
-  button:active { transform:scale(.97); filter:brightness(1.25); }
+  button:active { transform:scale(.97); filter:brightness(.82); }
+  /* v1.0.0 item 13: buttons go slightly more vivid on hover and
+     darker while pressed; sparkle particles fly off the cursor
+     (JS spawns .sparkle spans, throttled; reduced-motion users
+     get neither the sparkles nor the animation). */
+  button:hover:not(:disabled) { filter:saturate(1.35) brightness(1.12); }
+  button:active:not(:disabled) { filter:saturate(1.2) brightness(.82); }
+  .sparkle { position:fixed; width:7px; height:7px; border-radius:50%;
+    pointer-events:none; z-index:90; background:#ffd54d;
+    box-shadow:0 0 6px 2px rgba(255,213,77,.8);
+    animation:sparkle-fly .65s ease-out forwards; }
+  @keyframes sparkle-fly {
+    from { transform:translate(-50%,-50%) scale(1); opacity:1; }
+    to { transform:translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(.2); opacity:0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sparkle { display:none; }
+    button:active { transform:none; }
+  }
+  /* v1.0.0 item 4: the main menu's three large buttons. */
+  .menu-btns { display:flex; flex-direction:column; gap:10px; margin:14px 0; }
+  .menu-btns button { font-size:20px; padding:18px; margin:0; width:100%; }
+  .pill.ready { background:#238636; }
+  .pill.not-ready { background:#9e6a03; }
+  /* v1.0.0 item 4: the gradient New Team card in the lobby table. */
+  .team-slot.new-team { background:linear-gradient(135deg,#1f6feb,#8250df 55%,#da3633); color:#fff; }
+  .setup-row { display:flex; flex-wrap:wrap; gap:10px; align-items:end; margin:8px 0; }
+  .setup-row label { font-size:14px; }
+  .setup-locked { opacity:.55; }
+  /* v1.0.0 item 7: the tuning line — 7 circular buttons, labels
+     above, driver surnames on the sides. */
+  .tuning-line { display:flex; align-items:center; gap:10px; margin:10px 0; flex-wrap:wrap; }
+  .tuning-side { font-weight:700; text-transform:uppercase; }
+  .tuning-btns { display:flex; gap:8px; flex:1; justify-content:space-between; min-width:280px; }
+  .tuning-btn-wrap { display:flex; flex-direction:column; align-items:center; gap:2px; }
+  .tuning-btn-wrap .tuning-num { font-size:12px; color:#8b949e; font-weight:700; }
+  button.tuning-btn { width:44px; height:44px; min-width:44px; border-radius:50%;
+    background:#6e7681; border:3px solid #30363d; padding:0; margin:0; }
+  button.tuning-btn.active { border-color:#e6edf3; }
+  /* v1.0.0 item 11: the permanent winter-break pop-up. */
+  #wb-popup { position:fixed; left:50%; transform:translateX(-50%);
+    bottom:14px; z-index:65; background:#21262d; border:2px solid #1f6feb;
+    color:#e6edf3; border-radius:12px; padding:10px 18px; font-size:16px;
+    font-weight:700; box-shadow:0 6px 24px rgba(0,0,0,.6);
+    max-width:calc(100vw - 24px); text-align:center; }
+  #wb-popup.hidden { display:none; }
+  #wb-popup .note { font-weight:400; }
+  /* v1.0.0 item 2: cheats folders. */
+  .cheat-folder { border:1px solid #30363d; border-radius:10px;
+    padding:10px 14px; margin:10px 0; background:#161b22; }
+  .cheat-folder summary { font-size:17px; }
+  .dark-warn { color:#f0883e; font-weight:700; }
+  .research-split { display:flex; flex-wrap:wrap; gap:12px; }
+  .research-split .card { flex:1 1 260px; margin:6px 0; }
+  .gross { font-size:18px; font-weight:800; }
   button.secondary { background:#30363d; }
   button.danger { background:#da3633; }
   button:disabled { opacity:.45; cursor:not-allowed; }
@@ -282,44 +336,37 @@
 
 <!-- ================= HOME ================= -->
 <div id="screen-home">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.7 beta</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v1.0.0</span></h1>
   <p class="note">A clean online rebuild of the PyCharm F1 team-manager game. Create a room,
   pick a team, manage it through the season — and race your friends at the same time.</p>
   <div class="card">
-    <label>Your nickname<br><input id="home-nick" placeholder="e.g. [name]" maxlength="20"></label><br>
-    <label>Your colour</label>
-    <div id="home-colours"></div>
-    <div style="margin-top:10px">
-      <button id="btn-create">Create Room</button>
-      <button id="btn-join" class="secondary">Join Room</button>
-      <input id="home-code" placeholder="Room code" maxlength="6" style="width:110px; text-transform:uppercase">
+    <label>Your nickname<br><input id="home-nick" placeholder="e.g. [name]" maxlength="20"></label>
+    <!-- v1.0.0 item 4: three large main-menu buttons. The nickname
+         is entered before entering a room (create, join, and
+         join-link arrivals alike); there are no player colours. -->
+    <div class="menu-btns">
+      <button id="btn-create">🏁 Create Room</button>
+      <button id="btn-join-show" class="secondary">🔑 Join Room</button>
+      <button id="btn-settings" class="secondary">⚙️ Settings</button>
+    </div>
+    <div id="join-panel" class="hidden">
+      <label>Room code<br>
+      <input id="home-code" placeholder="Room code" maxlength="6" style="width:160px; text-transform:uppercase"></label>
+      <button id="btn-join">Join</button>
     </div>
     <div id="conn-status" class="note" style="margin-top:8px">Connecting…</div>
-    <div style="margin-top:10px">
-      <button id="btn-settings" class="secondary">Settings</button>
-      <button id="btn-exit" class="secondary">Exit</button>
-    </div>
     <div id="home-settings" class="hidden" style="margin-top:10px">
       <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px">
         <b style="flex:1">Settings</b>
         <button type="button" class="secondary" id="btn-settings-min" title="Minimize" aria-label="Minimize settings" style="min-width:44px; min-height:44px; margin:0">—</button>
         <button type="button" class="secondary" id="btn-settings-close" title="Close" aria-label="Close settings" style="min-width:44px; min-height:44px; margin:0">×</button>
       </div>
-      <label><input type="checkbox" id="set-chart" checked> Performance bar chart ON by default
-      <span class="note">(the host can change this in the lobby; when OFF, nobody sees perf numbers)</span></label>
-      <!-- v0.8.2: background music volume — the same setting as the
-           dashboard Settings tab (both stay in sync). 0 = mute,
-           50 = default, 100 = maximum. Music starts after your
-           first click or tap — browsers block audio until then. -->
       <p style="margin:10px 0 0"><label>🎵 Music volume
         <input type="range" id="music-volume-home" min="0" max="100" value="50" style="width:180px; vertical-align:middle">
         <b id="music-volume-home-val">50</b></label>
         <span class="note music-hint" id="music-hint-home">Music starts after your first click or tap on the page.</span></p>
-      <p class="note">Seasons: 2026 only in v0. 2027 / 2028 come later.</p>
-    </div>
-    <div id="home-exit-note" class="note hidden" style="margin-top:10px">
-      This game runs in a browser tab — there is nothing to close from inside the game.
-      Just close this tab when you are done. 👋
+      <p><label><input type="checkbox" id="set-song-popup-home" checked> Show the "now playing" song pop-up</label></p>
+      <p class="note">Career year: 2026. The 2027 preset comes in a later update.</p>
     </div>
   </div>
   <div class="card" id="home-continue">
@@ -340,7 +387,7 @@
     <div id="lobby-players"></div>
     <p>
       <button id="btn-copy-link" class="secondary">Copy join link</button>
-      <span class="note">Share the code or link with your cousin — they join with the same code.</span>
+      <span class="note">Share the code or link — they enter a nickname and join with the same code.</span>
     </p>
     <div id="lobby-settings" class="hidden">
       <h3>Host settings</h3>
@@ -351,35 +398,44 @@
 
   <div class="card" id="career-setup">
     <h2>Career setup</h2>
-    <div id="career-none">
-      <p class="note">The host starts a new career or continues a saved one.</p>
-      <div id="host-career-controls" class="hidden">
-        <input id="career-name" placeholder="Career name" value="My F1 Career" maxlength="40">
-        <label class="note">Season length (rounds, 12–24):
-          <input id="career-season-length" type="number" min="12" max="24" step="1" value="16" style="width:80px">
-        </label>
-        <span class="note">Teams vote on the length every season.</span><br>
-        <button id="btn-new-career">Start New Career (2026)</button>
-        <p class="note">Season 2027 / 2028: coming later (disabled in v0).</p>
-        <h3>Or continue a saved career</h3>
-        <div id="saves-list"></div>
-        <div id="lobby-import-next"></div>
-        <p>
-          <button id="btn-refresh-saves" class="secondary">Refresh saves</button>
-          <button id="btn-view-saves" class="secondary">View saves (JSON)</button>
-          &nbsp;·&nbsp; <label class="note">Import a save file: <input type="file" id="import-file" accept=".json,application/json"></label>
-        </p>
+    <div id="setup-controls">
+      <div class="setup-row">
+        <label>Career name<br><input id="career-name" placeholder="Career name" value="My F1 Career" maxlength="40"></label>
+        <label>Career type<br>
+          <select id="setup-type">
+            <option value="stock">Stock</option>
+            <option value="modified">Modified</option>
+            <option value="custom">Custom</option>
+          </select></label>
+        <label>Year<br>
+          <select id="setup-year">
+            <option value="2026" selected>2026</option>
+            <option value="2027" disabled>2027 (coming later)</option>
+          </select></label>
+        <label>Season length (12–24)<br>
+          <input id="career-season-length" type="number" min="12" max="24" step="1" value="16" style="width:80px"></label>
+        <label>Calendar voting<br>
+          <select id="setup-voting">
+            <option value="on" selected>On</option>
+            <option value="off">Off</option>
+          </select></label>
       </div>
-      <div id="wait-host" class="note">Waiting for the host to set up a career…</div>
+      <p class="note" id="setup-note">Stock = the untouched 2026 grid. Modified = edit the grid (drivers, T&amp;R, Academy, contracts) or add a custom team. Custom = build the whole grid from a clean slate. Voting Off locks the season length for the whole career.</p>
     </div>
-    <div id="career-ready" class="hidden">
+    <div id="career-ready">
       <p id="career-summary"></p>
+      <p>
+        <button id="btn-import" class="secondary">📂 Import / load a saved career</button>
+        <span class="note">Loading a save locks the setup above.</span>
+      </p>
+      <div id="lobby-import-next"></div>
       <h3>Pick your team</h3>
       <div id="team-list" class="team-slot-grid"></div>
+      <div id="custom-builder" class="hidden"></div>
       <div id="custom-team" class="hidden">
         <h3>Create a custom team</h3>
-        <p class="note">Only for new careers. Pick 2 drivers from the free-agent / F2 pool.
-        Your car starts with perf = (best + 5 × worst) ÷ 6, $6M, reliability 90%.</p>
+        <p class="note">Pick 2 drivers from the free-agent / F2 pool.
+        Your car starts with perf = (best + 5 × worst) ÷ 6, $6M, reliability 90%. Creating a team makes this a Modified career.</p>
         <label class="note">Team type:
           <select id="custom-mode">
             <option value="stored">A real team (stored) — pick one, no custom name/colour</option>
@@ -392,14 +448,22 @@
         <div id="custom-name-row" class="hidden">
           <input id="custom-name" placeholder="Team name" maxlength="30">
           <div id="custom-colours" class="team-colours"></div>
+          <label class="note">Or any colour: <input type="color" id="custom-colour-any" value="#e67e22"></label>
+          <span id="custom-colour-warn" class="dark-warn"></span>
         </div>
         <select id="custom-d1"></select>
         <select id="custom-d2"></select>
         <button id="btn-create-custom">Create my team</button>
       </div>
+      <div id="lobby-actions" style="margin-top:12px">
+        <button id="btn-edit-grid" class="secondary">✏️ Edit</button>
+        <button id="btn-save-grid" class="hidden">💾 Save</button>
+        <button id="btn-ready">✅ Ready Up</button>
+        <span id="ready-status" class="note"></span>
+      </div>
       <div id="host-start" class="hidden" style="margin-top:12px">
         <button id="btn-start-career">▶ Start the career</button>
-        <span class="note">Everyone needs a team first. Mid-career joiners take over an AI team — or a team whose manager has been away for over a minute.</span>
+        <span class="note">Everyone needs a team and must Ready Up first — no override. Mid-career joiners take over an AI team.</span>
       </div>
     </div>
   </div>
@@ -479,7 +543,17 @@
     <p class="note">Each winter-break round has two steps. First, approach as many drivers as you like for your empty seats and Test &amp; Reserve slots (Driver Market tab) — approaches cost money: $0.50M for the first, doubling each time ($0.50M, $1.00M, $2.00M… total), while re-signing your own expired drivers is free. Poaching a contracted driver needs a secret meeting first. When every team hits NEXT, drivers say which teams they are willing to sign for; then each team ranks its acceptances, and a driver wanted by two teams chooses by their own preference (best-placed team first). After 3 rounds, any team still short of a driver gets one from the bot manager. Use the Research tab for last-minute regulation R&amp;D.</p>
   </div>
 
-  <div class="card">
+  <!-- v1.0.0 item 11: Phase 2 ordering gets its own page — it
+       replaces the winter card, My team card and the tabs until
+       the ordering is submitted / the phase ends. -->
+  <div class="card hidden" id="wb-ordering-page">
+    <h2>❄️ Winter break — order your acceptances</h2>
+    <p class="note">Rank the drivers who accepted your approaches for each slot (▲▼ to reorder, ✕ to drop). When every team hits NEXT, the signings resolve — a driver wanted by two teams chooses by their own preference (best-placed team first).</p>
+    <div id="wb-ordering-box"></div>
+    <p><button id="btn-wb-order-next">▶ NEXT — confirm picks &amp; resolve</button></p>
+  </div>
+
+  <div class="card" id="my-team-card">
     <h2>My team</h2>
     <div id="my-team"></div>
     <div id="advance-box" style="margin-top:10px">
@@ -494,7 +568,7 @@
        the toggle is on, empty otherwise. -->
   <div id="assistant-box"></div>
 
-  <div class="card">
+  <div class="card" id="tabs-card">
     <div class="tab-groups">
       <div class="tab-group" style="background:#1b2530"><div class="tab-group-title">Team</div><div class="tab-group-btns">
         <button data-tab="drivers">Drivers</button>
@@ -519,17 +593,30 @@
       </div></div>
     </div>
     <div id="tab-research" class="tab">
-      <h3>Research (this round)</h3>
+      <h3>Invest in research</h3>
       <p class="note">Performance research makes the car faster but dings reliability;
-      Reliability research does the opposite. Banked research is spent with Develop Parts ($1M).</p>
-      <select id="res-priority"><option value="perf">Performance</option><option value="reliability">Reliability</option></select>
-      <input id="res-amount" type="number" min="0.1" step="0.1" value="1.0" style="width:90px"> $M
-      <button id="btn-research">Invest in research</button>
+      Reliability research does the opposite. Invest as many times per round as you like.
+      Banked research is spent with Develop Parts ($1M). The banked figure shows the
+      <b>Gross</b> you invested, with the Net pool after cross-subtraction and the T&amp;R bonus.</p>
+      <div class="research-split">
+        <div class="card">
+          <h3 style="margin-top:0">🏎️ Performance</h3>
+          <input id="res-perf-amount" type="number" min="0.1" step="0.1" value="2.0" style="width:90px"> $M
+          <button id="btn-research-perf">Invest</button>
+          <div id="pools-perf"></div>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0">🔧 Reliability</h3>
+          <input id="res-reli-amount" type="number" min="0.1" step="0.1" value="1.0" style="width:90px"> $M
+          <button id="btn-research-reli">Invest</button>
+          <div id="pools-reli"></div>
+        </div>
+      </div>
       <button id="btn-develop" class="secondary">Develop Parts ($1M)</button>
-      <h3>Tuning (−3 to 3)</h3>
-      <p class="note" id="tuning-label">Tuning boosts Driver 1 and hurts Driver 2 (or the reverse when negative).</p>
-      <input id="tuning-val" type="number" min="-3" max="3" step="1" value="0" style="width:70px">
-      <button id="btn-tuning" class="secondary">Set tuning</button>
+      <span id="pools-note" class="note"></span>
+      <h3>Tuning</h3>
+      <p class="note" id="tuning-label">Tuning boosts one driver and hurts the other — tap a circle toward the driver you favour.</p>
+      <div id="tuning-line"></div>
       <h3>Regulation Research</h3>
       <p class="note" id="reg-intro">Regulation research opens in the second half of the season. First adapt your car to the new regulations, then research for extra pace next season. Parts left unadapted also hurt next season's reliability. The bar shows what share of the car is fitted — never the true car performance.</p>
       <div id="reg-progress"></div>
@@ -645,20 +732,15 @@
 
 <!-- ================= MENU (v0.7.4) ================= -->
 <div id="screen-cheats" class="hidden">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v0.9.7 beta</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v1.0.0</span></h1>
   <p><button id="btn-cheats-back" class="secondary">← Back</button></p>
   <p><label><input type="checkbox" id="cheat-custom-retirements"> Custom Driver Retirements</label> <span class="note">When ON, only drivers you toggle retire at season end — normal retirements are off. Turning it OFF clears every driver toggle.</span></p>
   <p><label><input type="checkbox" id="cheat-custom-team-retirements"> Custom Team Retirements</label> <span class="note">When ON, no team leaves the sport by itself — automatic team leaving is off and only cheats force-leave applies. Players can still choose to leave in the winter break.</span></p>
-  <p><label><input type="checkbox" id="cheat-team-traits-toggle"> Team Traits (custom)</label> <span class="note">When ON, only you change bot teams' traits and aggression (tap a team below). When OFF, the game also drifts 1–3 traits/aggression levels across the grid each season — your edits still apply.</span></p>
-  <div class="card"><h2>Car performance</h2><div id="cheats-perf"></div></div>
-  <div class="card"><h2>Finances</h2><div id="cheats-money"></div></div>
-  <div class="card"><h2>Drivers' standings</h2><div id="cheats-drivers"></div></div>
-  <div class="card"><h2>Constructors' standings</h2><div id="cheats-teams"></div></div>
-  <div class="card"><h2>Other drivers</h2><div id="cheats-extra"></div></div>
-  <div class="card"><h2>Grid — force a team to join / leave / swap</h2><div id="cheats-grid"></div></div>
-  <div class="card"><h2>Calendar vote — bot votes</h2><div id="cheats-votes"></div></div>
+  <p><label><input type="checkbox" id="cheat-team-traits-toggle"> Team Traits (custom)</label> <span class="note">When ON, only you change bot teams' traits (tap a team below). When OFF, the game also drifts 1–3 trait levels / primary / auxiliary traits across the grid each season — your edits still apply.</span></p>
+  <div id="cheats-folders"></div>
 </div>
 
+<div id="wb-popup" class="hidden"></div>
 <div id="toasts"></div>
 
 </div>
@@ -671,14 +753,12 @@
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const PALETTE = ["#e74c3c","#e67e22","#f1c40f","#2ecc71","#1abc9c","#3498db","#9b59b6","#fd79a8","#00cec9","#6c5ce7"];
-// v0.9.0 (9): the custom-team colour selection — the SAME 15 colours
-// as f1/models.py CUSTOM_COLOURS (the 10 Matthew approved, + 5 new
-// ones). All 15 RGBs are unique vs each other, vs every grid team
-// colour, and vs every stored-team colour. Exposed on window.F1UI
-// for the tests. The custom-team picker uses its OWN variable
-// (customTeamColour), not the player's home colour (myColour).
-const TEAM_COLOURS = ["#e67e22","#f39c12","#9b59b6","#fd79a8","#8B4513","#2D3436","#7CB342","#C3B091","#AD1457","#827717","#00B8A9","#A29BFE","#FAB1A0","#FFEAA7","#6C5CE7"];
+// v1.0.0 item 4: no player colours any more. The custom-team
+// colour selection is the SAME 15 colours as f1/models.py
+// CUSTOM_COLOURS (v1.0.0 item 9: the three too-dark presets were
+// brightened so none blends into the dark background). Exposed on
+// window.F1UI for the tests.
+const TEAM_COLOURS = ["#e67e22","#f39c12","#9b59b6","#fd79a8","#B5651D","#636E72","#7CB342","#C3B091","#E84393","#827717","#00B8A9","#A29BFE","#FAB1A0","#FFEAA7","#6C5CE7"];
 let customTeamColour = TEAM_COLOURS[0];
 /* v0.9.2 (1): the stored-team slot-grid picks (lobby custom-team
    form + winter-break join form) and the cheats force join/leave
@@ -689,8 +769,19 @@ let cheatJoinPick = null, cheatLeavePick = null;
 // v0.9.3 (1): the swap-a-team picks + the keep-relations toggle
 // (default ON — "everything is saved").
 let cheatSwapOutPick = null, cheatSwapInPick = null, cheatSwapKeepRelations = true;
-let ws = null, myId = null, myCode = null, myColour = PALETTE[0], room = null, myTeam = null;
-let chartDefault = true, lastRound = null, lastPhase = null, viewingGP = null, viewingSeason = null, seasonDetail = null;
+let ws = null, myId = null, myCode = null, room = null, myTeam = null;
+let lastRound = null, lastPhase = null, viewingGP = null, viewingSeason = null, seasonDetail = null;
+/* v1.0.0 item 4: lobby grid editing state. lobbyEditMode = the
+   host pressed Edit; gridDraft = the full-grid lineup draft being
+   edited (team_id -> {seat1, seat2, tr, academy, contracts});
+   editingTeamId = the team whose Edit pop-up is open;
+   customDraft = the Custom builder's team list being built. */
+let lobbyEditMode = false, gridDraft = null, editingTeamId = null;
+let customDraft = null, customEditingIdx = null;
+/* v1.0.0 item 2: cheats folders the player has opened — reset to
+   all-closed every time the cheats menu opens. */
+let cheatFoldersOpen = new Set();
+let importSavesList = null;
 /* v0.3: a Driver Market signing is a two-step flow — tap a seat, then
    pick the contract length (1–4 years). pendingSign holds the seat
    the player is about to sign into until they pick (or cancel).
@@ -743,7 +834,7 @@ async function refreshHomeSaves(){
       if(joinPending) return;
       joinPending = true;
       const n = $("home-nick").value.trim() || "Player";
-      send({type:"create_from_save", save_id: b.dataset.continue, nickname: n, colour: myColour});
+      send({type:"create_from_save", save_id: b.dataset.continue, nickname: n});
     });
   }catch(e){
     box.innerHTML = `<p class="note">Could not load saves.</p>`;
@@ -1019,13 +1110,22 @@ function renderOverlayBody(p){
     const t = cheatData ? (cheatData.teams || []).find(x => x.id === pendingCheatTeam) : null;
     if(!t || !pendingCheatTeam){ closePopup("cheat-team", {silent:true}); return; }
     const relPct = ((t.rel ?? 0) * 100).toFixed(1);
-    key = `cheat-team:${t.id}:${t.perf}:${t.money}:${t.rel}:${(t.traits || []).join(",")}:${t.aggression}`;
+    const bt = t.bot_traits || {primary: "balanced", primary_level: 3, aux: {supply: 0, full_house: 0}};
+    key = `cheat-team:${t.id}:${t.perf}:${t.money}:${t.rel}:${JSON.stringify(bt)}`;
     if(p.bodyKey === key) return;
-    const traitLabels = {invest: "Invests in current car", save: "Saves for the future", balanced: "Balanced", supply: "Loves supplying"};
-    const traitChecks = Object.keys(traitLabels).map(k =>
-      `<label><input type="checkbox" data-cheat-trait="${k}" ${(t.traits || []).includes(k) ? "checked" : ""}> ${traitLabels[k]}</label>`).join("<br>");
+    const primaryLabels = {invest: "Aggressive investments", save: "Saves for the future", balanced: "Balanced"};
+    const levelOpts = (sel, allowOff) => (allowOff ? [0, 1, 2, 3, 4, 5] : [1, 2, 3, 4, 5])
+      .map(v => `<option value="${v}" ${v === sel ? "selected" : ""}>${v === 0 ? "Off" : "Level " + v}</option>`).join("");
+    const traitEditor = `
+      <p><span class="note">Primary trait (exactly one — click to switch):</span><br>
+      ${Object.keys(primaryLabels).map(k =>
+        `<button class="${bt.primary === k ? "" : "secondary"}" data-cheat-primary="${k}">${primaryLabels[k]}</button>`).join(" ")}
+      <label class="note">Aggression <select id="cheat-primary-level">${levelOpts(bt.primary_level, false)}</select></label></p>
+      <p><span class="note">Auxiliary traits (any number):</span><br>
+      <label>Loves supplying <select id="cheat-aux-supply">${levelOpts((bt.aux || {}).supply || 0, true)}</select></label>
+      <label>Full house <select id="cheat-aux-full-house">${levelOpts((bt.aux || {}).full_house || 0, true)}</select></label></p>`;
     html = `<p><b style="color:${t.colour}">${esc(t.name)}</b> — perf ${t.perf.toFixed(1)} · money ${money(t.money)} · reliability ${relPct}%</p>
-      <p class="note">Perf is clamped to 0–400. Money cannot go below $0 (a team already in debt can only go up). Reliability is clamped to 0–100%.</p>
+      <p class="note">Perf is clamped to 0–500. Money cannot go below $0 (a team already in debt can only go up). Reliability is clamped to 0–100%.</p>
       <p><label>Perf change <input id="cheat-perf-delta" type="number" step="1" value="0" style="width:90px"></label>
       <label>Money change ($M) <input id="cheat-money-delta" type="number" step="0.5" value="0" style="width:90px"></label>
       <label>Reliability change (%) <input id="cheat-rel-delta" type="number" step="0.5" value="0" style="width:90px"></label>
@@ -1034,10 +1134,43 @@ function renderOverlayBody(p){
       <p><span class="note">Money:</span> ${[1, 5, 10].map(v => `<button data-cheat-preset="money:${v}">+$${v}M</button> <button data-cheat-preset="money:${-v}">−$${v}M</button>`).join(" ")}</p>
       <p><span class="note">Reliability:</span> ${[2, 5, 10].map(v => `<button data-cheat-preset="rel:${v}">+${v}%</button> <button data-cheat-preset="rel:${-v}">−${v}%</button>`).join(" ")}</p>
       <h3>Bot traits</h3>
-      <p class="note">1–2 traits steer this team's bot decisions (a human-run team's traits are inert). Aggression 1–5 scales how strongly they bite.</p>
-      <p>${traitChecks}</p>
-      <p><label>Aggression <select id="cheat-aggression">${[1, 2, 3, 4, 5].map(v => `<option value="${v}" ${v === (t.aggression || 3) ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-      <button data-cheat-traits-apply>Apply traits</button></p>`;
+      <p class="note">One Primary trait plus any Auxiliary traits steer this team's bot decisions (a human-run team's traits are inert). Each trait has its own aggression level 1–5: level 5 maximises that department, level 1 is only slightly above baseline.</p>
+      ${traitEditor}
+      <p><button data-cheat-traits-apply>Apply traits</button></p>`;
+  } else if(p.id === "grid-team"){
+    const t = editingTeamId ? teamById(editingTeamId) : null;
+    const lineup = editingTeamId && gridDraft ? gridDraft[editingTeamId] : null;
+    if(!t || !lineup){ closePopup("grid-team", {silent:true}); return; }
+    key = `grid-team:${t.id}:${JSON.stringify(lineup)}`;
+    if(p.bodyKey === key) return;
+    html = `<p><b style="color:${t.colour}">${esc(t.name)}</b>
+      <span class="note">Swap drivers within the team, drop a driver (then pick a replacement for the seat), add/remove T&R and Academy drivers, edit salaries and contract lengths. Changes apply when you press Save below the team table.</span></p>
+      ${lineupEditorHtml(lineup)}
+      <p><button data-grid-team-done>Done</button></p>`;
+  } else if(p.id === "custom-team-edit"){
+    if(customEditingIdx === null || !customDraft || !customDraft[customEditingIdx]){
+      closePopup("custom-team-edit", {silent:true}); return;
+    }
+    key = `custom-team:${customEditingIdx}:${JSON.stringify(customDraft[customEditingIdx])}`;
+    if(p.bodyKey === key) return;
+    html = customTeamEditorHtml();
+  } else if(p.id === "import-saves"){
+    key = "import-saves:" + (importSavesList ? importSavesList.length + ":" +
+      importSavesList.map(x => x.save_id).join(",") : "loading");
+    if(p.bodyKey === key) return;
+    const rows = importSavesList === null
+      ? `<p class="note">Loading saves…</p>`
+      : importSavesList.length ? importSavesList.map(x =>
+        `<div class="bar-row"><b>${esc(x.name)}</b><span class="note">${x.year} · Round ${x.round} · saved ${String(x.saved_at || "").slice(0, 10)}</span>
+         <button data-load="${x.save_id}">Load</button>
+         <button class="secondary" data-export="${x.save_id}">Export</button>
+         <button class="danger" data-del="${x.save_id}" data-del-name="${esc(x.name)}">Delete</button></div>`).join("")
+      : `<p class="note">No saves on this server yet.</p>`;
+    html = `<p class="note">Load a saved career into this room (the setup locks), or import a save file. Server saves are wiped when the free server restarts — Export is the durable copy.</p>
+      ${rows}
+      <p><button class="secondary" data-import-refresh>Refresh saves</button>
+      <button class="secondary" data-import-view>View saves (JSON)</button>
+      &nbsp;·&nbsp; <label class="note">Import a save file: <input type="file" id="import-file-lobby" accept=".json,application/json"></label></p>`;
   } else if(p.id === "cheat-driver"){
     // v0.7.4: the driver pop-up — set the driver's skill rating.
     // The rating is clamped server-side to the range for the
@@ -1286,15 +1419,92 @@ $("ov-root").addEventListener("click", e => {
           reliability_delta: isNaN(rd) ? 0 : rd});
     return;
   }
-  // v0.9.5 item 3: apply the trait checkboxes + aggression select.
-  const ctapply = e.target.closest("[data-cheat-traits-apply]");
-  if(ctapply && pendingCheatTeam){
-    const traits = [...document.querySelectorAll("[data-cheat-trait]:checked")].map(x => x.dataset.cheatTrait);
-    const agg = parseInt(($("cheat-aggression") || {}).value, 10);
-    send({type:"cheat_traits", team_id: pendingCheatTeam, traits,
-          aggression: isNaN(agg) ? 3 : agg});
+  // v1.0.0 item 12: Primary trait click-to-switch (exactly one),
+  // per-trait aggression selectors, Apply sends the whole set.
+  const cprimary = e.target.closest("[data-cheat-primary]");
+  if(cprimary && pendingCheatTeam && cheatData){
+    const t = (cheatData.teams || []).find(x => x.id === pendingCheatTeam);
+    if(t){
+      t.bot_traits = t.bot_traits || {primary: "balanced", primary_level: 3, aux: {supply: 0, full_house: 0}};
+      t.bot_traits.primary = cprimary.dataset.cheatPrimary;
+      const p = popupById("cheat-team");
+      if(p){ p.bodyKey = null; renderOverlayBody(p); }
+    }
     return;
   }
+  const ctapply = e.target.closest("[data-cheat-traits-apply]");
+  if(ctapply && pendingCheatTeam && cheatData){
+    const t = (cheatData.teams || []).find(x => x.id === pendingCheatTeam);
+    const bt = (t && t.bot_traits) || {primary: "balanced", primary_level: 3, aux: {}};
+    const lvl = id => parseInt(($(id) || {}).value, 10) || 0;
+    send({type:"cheat_traits", team_id: pendingCheatTeam, bot_traits: {
+      primary: bt.primary,
+      primary_level: lvl("cheat-primary-level") || 3,
+      aux: {supply: lvl("cheat-aux-supply"),
+            full_house: lvl("cheat-aux-full-house")},
+    }});
+    return;
+  }
+  // v1.0.0 item 4: lineup editor buttons (grid Edit pop-up +
+  // Custom builder team pop-up share them).
+  const lineupOf = () => editingTeamId && gridDraft ? gridDraft[editingTeamId]
+    : (customEditingIdx !== null && customDraft ? customDraft[customEditingIdx] : null);
+  const refreshLineupPopup = () => {
+    const p = popupById(editingTeamId ? "grid-team" : "custom-team-edit");
+    if(p){ p.bodyKey = null; renderOverlayBody(p); }
+  };
+  if(e.target.closest("[data-lineup-swap-seats]")){
+    const lineup = lineupOf();
+    if(lineup){ readLineupEditor(lineup);
+      const tmp = lineup.seat1; lineup.seat1 = lineup.seat2; lineup.seat2 = tmp;
+      refreshLineupPopup(); }
+    return;
+  }
+  const lremove = e.target.closest("[data-lineup-remove]");
+  if(lremove){
+    const lineup = lineupOf();
+    if(lineup){ readLineupEditor(lineup);
+      const [kind, did] = lremove.dataset.lineupRemove.split(":");
+      lineup[kind] = (lineup[kind] || []).filter(x => x !== did);
+      refreshLineupPopup(); }
+    return;
+  }
+  const ladd = e.target.closest("[data-lineup-add]");
+  if(ladd){
+    const lineup = lineupOf();
+    const kind = ladd.dataset.lineupAdd;
+    const sel = $("lineup-add-" + kind);
+    if(lineup && sel && sel.value){ readLineupEditor(lineup);
+      lineup[kind] = lineup[kind] || [];
+      if(!lineup[kind].includes(sel.value)) lineup[kind].push(sel.value);
+      refreshLineupPopup(); }
+    return;
+  }
+  if(e.target.closest("[data-grid-team-done]")){
+    if(editingTeamId && gridDraft) readLineupEditor(gridDraft[editingTeamId]);
+    closePopup("grid-team");
+    return;
+  }
+  if(e.target.closest("[data-custom-team-done]")){
+    readCustomTeamEditor();
+    closePopup("custom-team-edit");
+    renderCustomBuilder();
+    return;
+  }
+  // v1.0.0 item 4: Import pop-up actions.
+  const loadBtn = e.target.closest("[data-load]");
+  if(loadBtn){ send({type:"load_save", save_id: loadBtn.dataset.load});
+    closePopup("import-saves", {silent:true}); return; }
+  const exportBtn = e.target.closest("[data-export]");
+  if(exportBtn){ window.open("/api/export/" + exportBtn.dataset.export, "_blank"); return; }
+  const delBtn = e.target.closest("[data-del]");
+  if(delBtn){
+    openConfirm("Delete save", `Delete the save "${delBtn.dataset.delName || "this save"}"? This cannot be undone.`,
+      () => { send({type:"delete_save", save_id: delBtn.dataset.del}); refreshImportSaves(); });
+    return;
+  }
+  if(e.target.closest("[data-import-refresh]")){ refreshImportSaves(); return; }
+  if(e.target.closest("[data-import-view]")){ window.open("/api/saves", "_blank"); return; }
   const cdapply = e.target.closest("[data-cheat-driver-apply]");
   if(cdapply && pendingCheatDriver){
     const r = parseInt(($("cheat-rating") || {}).value, 10);
@@ -1312,7 +1522,28 @@ $("ov-root").addEventListener("change", e => {
   if(cret && pendingCheatDriver){
     send({type:"cheat_retire_toggle", driver_id: pendingCheatDriver, on: cret.checked});
   }
+  if(e.target && e.target.id === "ct-colour"){
+    const warn = $("ct-colour-warn");
+    if(warn) warn.textContent = darkColourWarning(e.target.value);
+  }
+  if(e.target && e.target.id === "import-file-lobby" && e.target.files[0]){
+    importFile(e.target.files[0], "lobby-err").then(() => refreshImportSaves());
+  }
 });
+function refreshImportSaves(){
+  fetch("/api/saves").then(r => r.json()).then(j => {
+    importSavesList = j.saves || [];
+    const p = popupById("import-saves");
+    if(p){ p.bodyKey = null; renderOverlayBody(p); }
+  }).catch(() => { importSavesList = []; });
+}
+function openImportSaves(){
+  importSavesList = null;
+  const p = openOverlay("import-saves", "Import / load a saved career");
+  p.bodyKey = null;
+  renderOverlayBody(p);
+  refreshImportSaves();
+}
 $("ov-chips").addEventListener("click", e => {
   const x = e.target.closest("[data-chip-close]");
   if(x){ closePopup(x.dataset.chipClose); return; }
@@ -1511,7 +1742,8 @@ function teamNameHtml(team){
   let out = main;
   if(team.supplier_name){
     const sup = team.supplier_id ? teamById(team.supplier_id) : null;
-    const sc = sup ? sup.colour : "#8b949e";
+    const supAny = sup || (team.supplier_name ? anyTeamByIdOrName(team.supplier_id, team.supplier_name) : null);
+    const sc = supAny ? supAny.colour : (historicTeamColour(team.supplier_name) || "#e6edf3");
     out += `-<span style="color:${sc}">${esc(team.supplier_name)}</span>`;
   }
   if(team.sup_stage === 2){
@@ -1817,23 +2049,23 @@ const PANEL_BG = "#161b22";
    the palette. Correctable — Matthew asked for the standard
    colours and will say if any look off. */
 const HISTORIC_TEAM_COLOURS = {
-  "Red Bull": "#145984", "Ferrari": "#D52F38", "McLaren": "#EF9B33",
+  "Red Bull": "#4361EE", "Ferrari": "#D52F38", "McLaren": "#EF9B33",
   "Mercedes": "#75F1D3", "Williams": "#3267D4", "Aston Martin": "#4B9774",
   "Alpine": "#479FE2", "Alpine F1 Team": "#479FE2",
   "Haas": "#D5D7D8", "Haas F1 Team": "#D5D7D8",
   "Racing Bulls": "#7091F8", "RB F1 Team": "#7091F8", "RB": "#7091F8",
   "Audi": "#EB4526", "Cadillac": "#AAAAAD",
-  "Sauber": "#52E252", "Renault": "#FFF500", "Alfa Romeo": "#9B0000",
-  "AlphaTauri": "#8B949E", "Toro Rosso": "#1B2A6B",
+  "Sauber": "#52E252", "Renault": "#FFF500", "Alfa Romeo": "#C1121F",
+  "AlphaTauri": "#B8C4CE", "Toro Rosso": "#4D7CFE",
   "Racing Point": "#F596C8", "Force India": "#F596C8",
-  "Lotus": "#C8A951", "Lotus F1": "#C8A951", "Caterham": "#006B3F",
+  "Lotus": "#C8A951", "Lotus F1": "#C8A951", "Caterham": "#00B36B",
   "Marussia": "#D21034", "Manor Marussia": "#D21034",
-  "HRT": "#FFC300", "Virgin": "#D00000",
-  "Benetton": "#4FC3E8", "BAR": "#A6192E", "Jordan": "#B7C400",
+  "HRT": "#FFC300", "Virgin": "#FF3B30",
+  "Benetton": "#4FC3E8", "BAR": "#E5383B", "Jordan": "#B7C400",
   "Arrows": "#FF6600", "Minardi": "#5B7FA6", "Prost": "#1B9AAA",
-  "Jaguar": "#00503F", "Toyota": "#EB0A1E", "Honda": "#D6336C",
+  "Jaguar": "#00A878", "Toyota": "#EB0A1E", "Honda": "#D6336C",
   "BMW Sauber": "#0090D9", "Super Aguri": "#FF6B5B",
-  "Spyker": "#E85D04", "MF1": "#7B1E3B", "Spyker MF1": "#E85D04",
+  "Spyker": "#E85D04", "MF1": "#D6336C", "Spyker MF1": "#E85D04",
   "Brawn": "#C6D92E",
 };
 const historicTeamColours = HISTORIC_TEAM_COLOURS;
@@ -2359,22 +2591,11 @@ window.F1UI = { driverNameHtml, teamNameHtml, classificationTable, splitName, st
   setMusicVolume, musicVolume, showSongPopup, hideSongPopup, syncCelebration, celebrationSignature, celebrationHtml,
   musicSyncRoom, musicSyncScreen, renderSkipVote, songPopupEnabled, setSongPopupEnabled,
   teamColours: TEAM_COLOURS, teamColourPicker,
+  colourLuminance, darkColourWarning,
   slotTextColour, teamSlotGridHtml, slotGridValue };
 
-function colourPicker(elId, current, onPick){
-  const el = $(elId); el.innerHTML = "";
-  PALETTE.forEach(c => {
-    const s = document.createElement("span");
-    s.className = "swatch" + (c === current ? " sel" : "");
-    s.style.background = c;
-    s.onclick = () => { onPick(c); colourPicker(elId, c, onPick); };
-    el.appendChild(s);
-  });
-}
 /* v0.9.0 (9): the custom-team colour picker — the 15 TEAM_COLOURS in
-   a compact 5-column grid (the .team-colours CSS class), no scrolling.
-   Separate from the home-colour picker above: it tracks
-   customTeamColour, not myColour. */
+   a compact 5-column grid (the .team-colours CSS class), no scrolling. */
 function teamColourPicker(elId, current, onPick){
   const el = $(elId); el.innerHTML = "";
   TEAM_COLOURS.forEach(c => {
@@ -2386,8 +2607,51 @@ function teamColourPicker(elId, current, onPick){
     el.appendChild(s);
   });
 }
-colourPicker("home-colours", myColour, c => myColour = c);
-teamColourPicker("custom-colours", customTeamColour, c => customTeamColour = c);
+teamColourPicker("custom-colours", customTeamColour, c => { customTeamColour = c; syncCustomColourWarn(); });
+/* v1.0.0 item 9: warn (never block) when a picked team colour is
+   too dark against the dark background. Luminance floor matches
+   the preset palette's. */
+function colourLuminance(hex){
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if(!m) return 1;
+  const n = parseInt(m[1], 16);
+  const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  return 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+}
+function darkColourWarning(hex){
+  return colourLuminance(hex) < 0.10
+    ? "⚠ That colour is very dark — it will blend into the background."
+    : "";
+}
+function syncCustomColourWarn(){
+  const el = $("custom-colour-warn");
+  if(el) el.textContent = darkColourWarning(customTeamColour);
+}
+/* v1.0.0 item 13: button sparkles — small particles fly off the
+   cursor while it moves over a button. Throttled, capped, and off
+   entirely for prefers-reduced-motion. */
+(function(){
+  if(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  let lastSparkle = 0, live = 0;
+  document.addEventListener("pointermove", e => {
+    const btn = e.target.closest ? e.target.closest("button") : null;
+    if(!btn || btn.disabled) return;
+    const now = performance.now();
+    if(now - lastSparkle < 45 || live > 24) return;
+    lastSparkle = now;
+    for(let i = 0; i < 2; i++){
+      const sp = document.createElement("span");
+      sp.className = "sparkle";
+      sp.style.left = e.clientX + "px";
+      sp.style.top = e.clientY + "px";
+      sp.style.setProperty("--dx", (Math.random() * 70 - 35) + "px");
+      sp.style.setProperty("--dy", (Math.random() * -55 - 8) + "px");
+      document.body.appendChild(sp);
+      live++;
+      setTimeout(() => { sp.remove(); live--; }, 680);
+    }
+  }, {passive: true});
+})();
 
 /* v0.1.1 connection handling: the WebSocket handshake on Render's free
    tier can take far longer than 300ms (cold start / proxy), and the old
@@ -2462,7 +2726,7 @@ function connect(){
     } else if(m.type === "gate"){ openInfo("Cannot advance yet", m.message);
     } else if(m.type === "popup"){ openInfo(m.title || "Notice", m.message);
     } else if(m.type === "season_detail"){ seasonDetail = m.detail; viewingSeason = m.detail.year; syncOverlays();
-    } else if(m.type === "cheat_state"){ cheatData = m.cheat; cheatsOpen = true; renderAll();
+    } else if(m.type === "cheat_state"){ if(!cheatsOpen) cheatFoldersOpen = new Set(); cheatData = m.cheat; cheatsOpen = true; renderAll();
     } else if(m.type === "saves_list"){ renderSaves(m.saves);
     } else if(m.type === "saved"){ showOk("game-err", "Saved as " + m.save.name); refreshSaves();
     } else if(m.type === "action"){ showOk(room && room.started ? "game-err" : (room ? "lobby-err" : "home-err"), m.message);
@@ -2628,6 +2892,13 @@ function renderResults(){
   $("btn-host-skip").classList.toggle("hidden", !room.is_host);
 }
 
+/* v1.0.0 item 4: the lobby — player list on top (host crown,
+   "- [TEAM]" in the team colour, Ready state), career setup
+   (type / year / season length / voting; greyed + locked for a
+   loaded career or a non-host), Import above the team table, the
+   4-column team-card table with driver ages, host Edit/Save below
+   the table, the gradient New Team card, and Ready Up for
+   everyone including the host. */
 function renderLobby(){
   $("lobby-code").textContent = "· " + room.code;
   const isHost = myId === room.host_id;
@@ -2635,72 +2906,87 @@ function renderLobby(){
   $("lobby-chart").checked = room.chart_on;
   $("lobby-players").innerHTML = "<h3>Players</h3>" + room.players.map(p => {
     const kick = (isHost && p.player_id !== myId) ? ` <button class="danger" data-kick="${p.player_id}">Kick</button>` : "";
-    return `<span class="pill"><span class="colour-dot" style="background:${p.colour}"></span>${esc(p.nickname)}${p.player_id === room.host_id ? " 👑" : ""}${p.connected ? "" : " (away)"}${p.team_name ? " — " + (p.colour ? `<span style="color:${p.colour}; font-weight:700">${esc(p.team_name)}</span>` : esc(p.team_name)) : ""}</span>${kick}`;
+    const teamTxt = p.team_name
+      ? ` - <span style="color:${p.team_colour || "#e6edf3"}; font-weight:700">${esc(p.team_name.toUpperCase())}</span>` : "";
+    const readyTxt = p.ready ? " ✅ Ready" : " ⏳ Not ready";
+    return `<span class="pill ${p.ready ? "ready" : "not-ready"}">${esc(p.nickname)}${p.player_id === room.host_id ? " 👑" : ""}${teamTxt}${p.connected ? "" : " (away)"}${readyTxt}</span>${kick}`;
   }).join("");
   document.querySelectorAll("[data-kick]").forEach(b => b.onclick = () => send({type:"kick_player", player_id: b.dataset.kick}));
-  $("host-career-controls").classList.toggle("hidden", !isHost);
-  $("wait-host").classList.toggle("hidden", isHost || !!room.career);
-  if(room.career){
-    $("career-none").classList.add("hidden");
-    $("career-ready").classList.remove("hidden");
-    const c = room.career;
-    $("career-summary").textContent = `${c.name} — ${c.year}, Round ${c.round}/12, ${c.teams.length} teams` +
-      (room.career_mode === "loaded" ? " (loaded career — take over an AI team; no custom teams)" : " (new career)");
-    renderTeamList();
-    $("host-start").classList.toggle("hidden", !isHost);
-  } else {
-    $("career-none").classList.remove("hidden");
-    $("career-ready").classList.add("hidden");
-    // v0.4.2: fetch the saves list once, when the lobby first shows
-    // it empty — not on every render (every broadcast re-renders
-    // the lobby, and a fetch per render would spam /api/saves).
-    if(isHost && !$("saves-list").innerHTML.trim()) refreshSaves();
+  const c = room.career;
+  const loaded = room.career_mode === "loaded";
+  // Career setup controls: host-only, locked for a loaded career.
+  const setupLocked = loaded || !isHost;
+  $("setup-controls").classList.toggle("setup-locked", setupLocked);
+  const syncInput = (id, value) => {
+    const el = $(id);
+    if(document.activeElement !== el) el.value = value;
+    el.disabled = setupLocked;
+  };
+  if(c){
+    syncInput("career-name", c.name || "My F1 Career");
+    syncInput("setup-type", c.career_type || "stock");
+    syncInput("career-season-length", seasonLen(c));
+    syncInput("setup-voting", c.voting_on === false ? "off" : "on");
+    $("setup-year").disabled = true;
+    $("setup-note").textContent = loaded
+      ? "Loaded career — the setup is locked. Take over an AI team below."
+      : !isHost ? "The host sets up the career — pick your team below and Ready Up."
+      : "Stock = the untouched 2026 grid. Modified = edit the grid (drivers, T&R, Academy, contracts) or add a custom team. Custom = build the whole grid from a clean slate. Voting Off locks the season length for the whole career.";
+    $("career-summary").textContent = `${c.name} — ${c.year}, ${(c.career_type || "stock").replace(/^./, x => x.toUpperCase())}, ${seasonLen(c)} rounds/season, voting ${c.voting_on === false ? "Off" : "On"}, ${c.teams.length} teams` +
+      (loaded ? " (loaded career)" : "");
   }
+  renderTeamList();
+  renderCustomBuilder();
+  // Edit / Save / Ready / Start.
+  const canEdit = isHost && !loaded && c && c.career_type !== "custom";
+  $("btn-edit-grid").disabled = !canEdit;
+  $("btn-edit-grid").classList.toggle("hidden", lobbyEditMode);
+  $("btn-save-grid").classList.toggle("hidden", !lobbyEditMode);
+  const me = room.players.find(p => p.player_id === myId);
+  const myT = c ? c.teams.find(t => t.owner_player_id === myId) : null;
+  $("btn-ready").textContent = me && me.ready ? "↩️ Unready" : "✅ Ready Up";
+  $("btn-ready").disabled = !myT && !(me && me.ready);
+  const waiting = room.players.filter(p => p.connected && !p.ready).map(p => p.nickname);
+  $("ready-status").textContent = waiting.length
+    ? `Waiting for ${waiting.join(", ")} to ready up.` : "Everyone is ready ✓";
+  $("host-start").classList.toggle("hidden", !isHost);
+  $("btn-start-career").disabled = waiting.length > 0;
 }
 
-/* v0.6.2: one team slot for both pickers (lobby + mid-career).
-   v0.9.2 (1): the slot's background is the team's colour, its
-   name on top in black or white; the drivers and the state sit
-   under the name. State comes from the room: no owner → AI,
-   takeable now (the whole slot is the button); owner connected →
-   taken (dimmed); owner disconnected → takeable once the grace
-   period (room.takeover_grace_seconds) has passed, with a live
-   "available in Xs" countdown. An owner with no player record is
-   treated as takeable (the team must never be stranded). Your own
-   team gets the selected ring. */
+/* v1.0.0 item 4: one team card for the lobby table (and the
+   mid-career picker) — team-colour background, name in black or
+   white by luminance, main drivers with ages in brackets. In
+   lobby Edit mode the host gets a per-card Edit button. */
 function teamRowHtml(t, myT){
   const fg = slotTextColour(t.colour);
   const d1 = driverById(t.driver1_id), d2 = driverById(t.driver2_id);
-  // Driver surnames in the SLOT's text colour — the team colour is
-  // the background here, so it would vanish as text.
-  const drivers = `${d1 ? driverNameHtml(d1.name, fg, d1.cha, false) : "?"} / ${d2 ? driverNameHtml(d2.name, fg, d2.cha, false) : "?"}`;
+  const drv = d => d ? `${driverNameHtml(d.name, fg, d.cha, false)} (${d.age})` : "?";
+  const drivers = `${drv(d1)} / ${drv(d2)}`;
   const sup = t.supplier_name ? ` · ${esc(t.supplier_name)} ${t.sup_stage === 2 ? "junior" : "customer"}` : "";
   const name = `<b class="slot-name">${esc(t.name)}</b>`;
+  const editBtn = (lobbyEditMode && myId === room.host_id && !room.started)
+    ? `<button class="secondary" data-edit-team="${t.id}">✏️ Edit</button>` : "";
   const open = cls => `<div class="team-slot${cls || ""}" style="background:${t.colour}; color:${fg}">`;
   const takeable = stateNote => {
     const body = `${name}<span class="slot-note">${drivers}${sup}${stateNote}</span>`;
     return !myT
-      ? open() + `<button type="button" class="slot-pick" data-team="${t.id}">${body}</button></div>`
-      : open() + body + `</div>`;
+      ? open() + `<button type="button" class="slot-pick" data-team="${t.id}">${body}</button>${editBtn}</div>`
+      : open() + body + editBtn + `</div>`;
   };
   if(!t.owner_player_id) return takeable("");
   if(t.owner_player_id === myId){
-    // v0.6.6: leave the team you picked (lobby only — before the
-    // career starts) so you can pick a different one, instead of
-    // remaking the room. Once the career has started the button is
-    // gone — the mid-career picker covers takeovers.
     const leave = !room.started ? `<button class="secondary" data-leave-team>Leave team</button>` : "";
-    return open(" sel") + `${name}<span class="slot-note">${drivers}${sup} 👈 yours</span>${leave}</div>`;
+    return open(" sel") + `${name}<span class="slot-note">${drivers}${sup} 👈 yours</span>${leave}${editBtn}</div>`;
   }
   const owner = room.players.find(p => p.player_id === t.owner_player_id);
   if(owner && owner.connected){
-    return open(" off") + `${name}<span class="slot-note">${drivers}${sup} — taken by ${esc(owner.nickname)}</span></div>`;
+    return open(" off") + `${name}<span class="slot-note">${drivers}${sup} — taken by ${esc(owner.nickname)}</span>${editBtn}</div>`;
   }
   const grace = room.takeover_grace_seconds || 60;
   const until = (owner && owner.disconnected_at ? owner.disconnected_at : 0) + grace;
   const left = Math.ceil(until - Date.now() / 1000);
   if(left > 0){
-    return open(" off") + `${name}<span class="slot-note">${drivers}${sup}<span class="picker-grace" data-until="${until}"> — away, available in ${left}s</span></span><button disabled>Available in ${left}s</button></div>`;
+    return open(" off") + `${name}<span class="slot-note">${drivers}${sup}<span class="picker-grace" data-until="${until}"> — away, available in ${left}s</span></span><button disabled>Available in ${left}s</button>${editBtn}</div>`;
   }
   return takeable(" — away, available now");
 }
@@ -2708,6 +2994,12 @@ function teamRowHtml(t, myT){
 function wireTeamButtons(){
   document.querySelectorAll("[data-team]").forEach(b => b.onclick = () => send({type:"choose_team", team_id: b.dataset.team}));
   document.querySelectorAll("[data-leave-team]").forEach(b => b.onclick = () => send({type:"leave_team"}));
+  document.querySelectorAll("[data-edit-team]").forEach(b => b.onclick = () => openGridTeamEdit(b.dataset.editTeam));
+  document.querySelectorAll("[data-new-team]").forEach(b => b.onclick = () => {
+    const form = $("custom-team");
+    form.classList.remove("hidden");
+    form.scrollIntoView({behavior: "smooth", block: "center"});
+  });
 }
 
 /* v0.6.2: the mid-career picker — same rows as the lobby, on its
@@ -2717,10 +3009,6 @@ function renderPicker(){
   const myT = c.teams.find(t => t.owner_player_id === myId);
   $("picker-team-list").innerHTML = c.teams.map(t => teamRowHtml(t, myT)).join("");
   wireTeamButtons();
-  // v0.9.0 (5): joining the grid in a winter break — a teamless
-  // player can bring a NEW team in (stored or fully custom) while
-  // the grid has room (< 12 teams). At 12 teams, join by taking
-  // over an existing team instead.
   const canJoin = !myT && c.phase === "winter_break" && c.teams.length < 12;
   $("wb-join-form").classList.toggle("hidden", !canJoin);
   if(canJoin){
@@ -2733,7 +3021,7 @@ function renderPicker(){
       wbJoinStoredPick = stored.length ? stored[0].name : null;
     $("wb-join-stored").innerHTML = teamSlotGridHtml(storedSlotItems(stored, wbJoinStoredPick));
     wireSlotGrid($("wb-join-stored").firstElementChild, v => wbJoinStoredPick = v);
-    teamColourPicker("wb-join-colours", customTeamColour, c => customTeamColour = c);
+    teamColourPicker("wb-join-colours", customTeamColour, c2 => customTeamColour = c2);
     const syncWbJoinMode = () => {
       const storedMode = $("wb-join-mode").value === "stored";
       $("wb-join-stored-row").classList.toggle("hidden", !storedMode);
@@ -2756,21 +3044,30 @@ function renderPicker(){
 
 function renderTeamList(){
   const c = room.career;
+  if(!c){ $("team-list").innerHTML = ""; return; }
   const myT = c.teams.find(t => t.owner_player_id === myId);
-  $("team-list").innerHTML = c.teams.map(t => teamRowHtml(t, myT)).join("");
+  let html = c.teams.map(t => teamRowHtml(t, myT)).join("");
+  // v1.0.0 item 4: the gradient New Team card appended to the
+  // table — opens the stored/custom creation pop-up form below.
+  const canCustom = room.career_mode === "new" && !room.started
+    && c.career_type !== "custom" && c.teams.length < 12;
+  if(canCustom && !myT){
+    html += `<div class="team-slot new-team"><button type="button" class="slot-pick" data-new-team>
+      <b class="slot-name">＋ New Team</b>
+      <span class="slot-note">A stored team or a fully custom team</span></button></div>`;
+  }
+  $("team-list").innerHTML = html || `<p class="note">No teams yet — the host is building the grid below.</p>`;
   wireTeamButtons();
-  const canCustom = room.career_mode === "new" && !myT;
-  $("custom-team").classList.toggle("hidden", !canCustom);
-  if(canCustom){
+  const showCustom = canCustom && !myT;
+  if(!showCustom) $("custom-team").classList.add("hidden");
+  if(showCustom){
     const pool = c.drivers.filter(d => d.status === "free" || d.status === "f2");
     const opts = pool.map(d => `<option value="${d.id}">${esc(d.name)} (${d.status === "free" ? "Free agent" : "F2"}, ${d.age})</option>`).join("");
+    const keep1 = $("custom-d1").value, keep2 = $("custom-d2").value;
     $("custom-d1").innerHTML = opts; $("custom-d2").innerHTML = opts;
-    $("custom-d2").selectedIndex = Math.min(1, pool.length - 1);
-    // v0.9.0 (5): the stored-team picker — the stored teams the
-    // public state carries (name + colour + titles). The mode
-    // select switches between a stored team (no custom name/
-    // colour) and a fully custom team (name input + the 15-colour
-    // picker). v0.9.2 (1): the stored teams are colour slots.
+    if(keep1) $("custom-d1").value = keep1;
+    if(keep2) $("custom-d2").value = keep2;
+    else $("custom-d2").selectedIndex = Math.min(1, pool.length - 1);
     const stored = (c.stored_teams || []);
     if(!stored.some(s => s.name === customStoredPick))
       customStoredPick = stored.length ? stored[0].name : null;
@@ -2784,6 +3081,223 @@ function renderTeamList(){
     $("custom-mode").onchange = syncCustomMode;
     syncCustomMode();
   }
+}
+
+/* ---- v1.0.0 item 4: grid editing (Modified) + Custom builder ---- */
+function poolDrivers(){
+  return (room.career.drivers || []).filter(d =>
+    ["f1", "tr", "free", "f2"].includes(d.status));
+}
+function driverOptionLabel(d){
+  const team = d.team_id ? teamById(d.team_id) : null;
+  const where = team ? team.name
+    : d.academy_team_id ? "Academy"
+    : d.status === "f2" ? "F2" : "Free agent";
+  return `${d.name} (${d.age}, ${where})`;
+}
+function driverSelectHtml(id, selectedId, allowEmpty){
+  const opts = poolDrivers().map(d =>
+    `<option value="${d.id}" ${d.id === selectedId ? "selected" : ""}>${esc(driverOptionLabel(d))}</option>`).join("");
+  return `<select id="${id}">${allowEmpty ? `<option value="">— pick a replacement —</option>` : ""}${opts}</select>`;
+}
+/* One team's lineup editor (shared by the grid Edit pop-up and
+   the Custom builder): main seats, T&R list, Academy list, and
+   salary / contract-length inputs for main + T&R drivers. */
+function lineupEditorHtml(lineup){
+  const contractRow = did => {
+    const d = driverById(did);
+    if(!d) return "";
+    const entry = (lineup.contracts || {})[did] || {};
+    const salary = entry.salary !== undefined ? entry.salary : d.salary;
+    const years = entry.contract_left !== undefined ? entry.contract_left
+      : (d.contract_left || "");
+    return `<div class="bar-row"><span style="min-width:170px">${esc(d.name)} (${d.age})</span>
+      <label class="note">Salary $M <input type="number" min="0" step="0.1" value="${salary}" data-contract-salary="${did}" style="width:80px"></label>
+      <label class="note">Contract yrs <input type="number" min="1" max="4" step="1" value="${years}" placeholder="1–4" data-contract-years="${did}" style="width:70px"></label></div>`;
+  };
+  const listRows = (ids, kind) => (ids || []).map(did => {
+    const d = driverById(did);
+    return d ? `<div class="bar-row"><span style="min-width:170px">${esc(d.name)} (${d.age})</span>
+      <button class="secondary" data-lineup-remove="${kind}:${did}">Drop</button></div>` : "";
+  }).join("");
+  const mainIds = [lineup.seat1, lineup.seat2].filter(Boolean);
+  return `
+    <h3>Main drivers</h3>
+    <label class="note">Seat 1<br>${driverSelectHtml("lineup-seat1", lineup.seat1, true)}</label>
+    <label class="note">Seat 2<br>${driverSelectHtml("lineup-seat2", lineup.seat2, true)}</label>
+    <button class="secondary" data-lineup-swap-seats>⇄ Swap seats</button>
+    <h3>Test &amp; Reserve</h3>
+    ${listRows(lineup.tr, "tr") || `<p class="note">None.</p>`}
+    ${driverSelectHtml("lineup-add-tr", null, true)}
+    <button class="secondary" data-lineup-add="tr">Add T&amp;R</button>
+    <h3>Driver Academy</h3>
+    ${listRows(lineup.academy, "academy") || `<p class="note">None.</p>`}
+    ${driverSelectHtml("lineup-add-academy", null, true)}
+    <button class="secondary" data-lineup-add="academy">Add to Academy</button>
+    <h3>Contracts</h3>
+    <p class="note">Added drivers need a contract length before Save is allowed.</p>
+    ${mainIds.concat(lineup.tr || []).map(contractRow).join("")}`;
+}
+function readLineupEditor(lineup){
+  const seat1 = ($("lineup-seat1") || {}).value || null;
+  const seat2 = ($("lineup-seat2") || {}).value || null;
+  if(seat1 !== undefined) lineup.seat1 = seat1 || null;
+  if(seat2 !== undefined) lineup.seat2 = seat2 || null;
+  lineup.contracts = lineup.contracts || {};
+  document.querySelectorAll("[data-contract-salary]").forEach(inp => {
+    const did = inp.dataset.contractSalary;
+    lineup.contracts[did] = lineup.contracts[did] || {};
+    const v = parseFloat(inp.value);
+    if(!isNaN(v)) lineup.contracts[did].salary = v;
+  });
+  document.querySelectorAll("[data-contract-years]").forEach(inp => {
+    const did = inp.dataset.contractYears;
+    lineup.contracts[did] = lineup.contracts[did] || {};
+    const v = parseInt(inp.value, 10);
+    if(!isNaN(v)) lineup.contracts[did].contract_left = v;
+    else delete lineup.contracts[did].contract_left;
+  });
+  return lineup;
+}
+function lineupFromTeam(t){
+  const c = room.career;
+  const tr = c.drivers.filter(d => d.team_id === t.id && d.status === "tr").map(d => d.id);
+  const academy = c.drivers.filter(d => d.academy_team_id === t.id).map(d => d.id);
+  const contracts = {};
+  [t.driver1_id, t.driver2_id].concat(tr).filter(Boolean).forEach(did => {
+    const d = driverById(did);
+    if(d) contracts[did] = {salary: d.salary, contract_left: d.contract_left || 2};
+  });
+  return {seat1: t.driver1_id, seat2: t.driver2_id, tr, academy, contracts};
+}
+function openGridTeamEdit(teamId){
+  if(!gridDraft){
+    gridDraft = {};
+    room.career.teams.forEach(t => gridDraft[t.id] = lineupFromTeam(t));
+  }
+  editingTeamId = teamId;
+  const t = teamById(teamId);
+  const p = openOverlay("grid-team", `Edit ${t ? t.name : "team"}`);
+  p.onClose = () => { editingTeamId = null; };
+  p.bodyKey = null;
+  renderOverlayBody(p);
+}
+function saveGridEdit(){
+  if(editingTeamId && gridDraft && gridDraft[editingTeamId])
+    readLineupEditor(gridDraft[editingTeamId]);
+  if(!gridDraft){ lobbyEditMode = false; renderLobby(); return; }
+  const edits = Object.keys(gridDraft).map(teamId =>
+    Object.assign({team_id: teamId}, gridDraft[teamId]));
+  send({type: "grid_edit", edits});
+  lobbyEditMode = false;
+  gridDraft = null;
+  closePopup("grid-team", {silent: true});
+  editingTeamId = null;
+}
+
+/* The Custom clean-slate builder (host only): a draft list of
+   teams, each editable in a pop-up, saved as one grid. */
+function customDraftFromCareer(){
+  const c = room.career;
+  return c.teams.map(t => Object.assign({
+    name: t.name, colour: t.colour, perf: 150, rel: 0.9, money: 6,
+    supplier_name: t.supplier_name || null, sup_stage: t.sup_stage || 0,
+  }, lineupFromTeam(t)));
+}
+function renderCustomBuilder(){
+  const box = $("custom-builder");
+  const c = room.career;
+  const isHost = myId === room.host_id;
+  const show = c && c.career_type === "custom" && !room.started;
+  box.classList.toggle("hidden", !show);
+  if(!show){ customDraft = null; return; }
+  if(customDraft === null) customDraft = customDraftFromCareer();
+  if(!isHost){
+    box.innerHTML = `<h3>Custom grid</h3><p class="note">The host is building the grid (${customDraft.length} teams so far).</p>`;
+    return;
+  }
+  const rows = customDraft.map((t, i) => {
+    const d1 = driverById(t.seat1), d2 = driverById(t.seat2);
+    return `<div class="bar-row">
+      <span class="colour-dot" style="background:${esc(t.colour)}"></span>
+      <b style="color:${esc(t.colour)}">${esc(t.name)}</b>
+      <span class="note">${d1 ? esc(d1.name) : "?"} / ${d2 ? esc(d2.name) : "?"} · perf ${t.perf} · rel ${Math.round(t.rel * 100)}% · ${money(t.money)}${t.sup_stage ? ` · ${esc(t.supplier_name || "?")} ${t.sup_stage === 2 ? "junior" : "customer"}` : ""}</span>
+      <button class="secondary" data-custom-edit="${i}">✏️ Edit</button>
+      <button class="danger" data-custom-remove="${i}">Remove</button></div>`;
+  }).join("");
+  box.innerHTML = `<h3>Build the custom grid (${customDraft.length}/8–12 teams)</h3>
+    <p class="note">Add teams (real stored/grid teams or fully custom), pick their drivers from the 2026 pool, set relations and car perf/reliability. Every team needs exactly 2 main drivers; added drivers need a contract length. Saving clears team picks — everyone picks from the saved grid, then Ready Up.</p>
+    ${rows || `<p class="note">No teams yet.</p>`}
+    <button id="btn-custom-add-team" class="secondary">＋ Add team</button>
+    <button id="btn-custom-save">💾 Save custom grid</button>`;
+  box.querySelectorAll("[data-custom-edit]").forEach(b =>
+    b.onclick = () => openCustomTeamEdit(parseInt(b.dataset.customEdit, 10)));
+  box.querySelectorAll("[data-custom-remove]").forEach(b =>
+    b.onclick = () => { customDraft.splice(parseInt(b.dataset.customRemove, 10), 1); renderCustomBuilder(); });
+  $("btn-custom-add-team").onclick = () => {
+    customDraft.push({name: "", colour: "#58a6ff", perf: 150, rel: 0.9,
+      money: 6, supplier_name: null, sup_stage: 0,
+      seat1: null, seat2: null, tr: [], academy: [], contracts: {}});
+    openCustomTeamEdit(customDraft.length - 1);
+  };
+  $("btn-custom-save").onclick = () => {
+    if(customEditingIdx !== null && customDraft[customEditingIdx])
+      readCustomTeamEditor();
+    send({type: "custom_grid", teams: customDraft});
+  };
+}
+function openCustomTeamEdit(idx){
+  customEditingIdx = idx;
+  const p = openOverlay("custom-team-edit", "Custom team");
+  p.onClose = () => { customEditingIdx = null; renderCustomBuilder(); };
+  p.bodyKey = null;
+  renderOverlayBody(p);
+}
+function readCustomTeamEditor(){
+  const t = customDraft[customEditingIdx];
+  if(!t) return;
+  const val = id => { const el = $(id); return el ? el.value : undefined; };
+  if(val("ct-name") !== undefined) t.name = val("ct-name").trim();
+  if(val("ct-colour") !== undefined) t.colour = val("ct-colour");
+  const perf = parseFloat(val("ct-perf"));
+  if(!isNaN(perf)) t.perf = perf;
+  const rel = parseFloat(val("ct-rel"));
+  if(!isNaN(rel)) t.rel = rel / 100;
+  const moneyV = parseFloat(val("ct-money"));
+  if(!isNaN(moneyV)) t.money = moneyV;
+  if(val("ct-stage") !== undefined) t.sup_stage = parseInt(val("ct-stage"), 10) || 0;
+  if(val("ct-supplier") !== undefined)
+    t.supplier_name = t.sup_stage ? (val("ct-supplier") || null) : null;
+  readLineupEditor(t);
+}
+function customTeamEditorHtml(){
+  const t = customDraft[customEditingIdx];
+  const c = room.career;
+  const realNames = c.teams.map(x => x.name)
+    .concat((c.stored_teams || []).map(x => x.name));
+  const nameOpts = realNames.map(n =>
+    `<option value="${esc(n)}" ${n === t.name ? "selected" : ""}>${esc(n)}</option>`).join("");
+  const supplierOpts = customDraft.filter((x, i) => i !== customEditingIdx && x.name)
+    .map(x => `<option value="${esc(x.name)}" ${x.name === t.supplier_name ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+  return `
+    <label class="note">Team (real team or type a custom name)<br>
+      <input id="ct-name" list="ct-real-teams" value="${esc(t.name)}" maxlength="30" placeholder="Team name">
+      <datalist id="ct-real-teams">${nameOpts}</datalist></label><br>
+    <label class="note">Colour <input type="color" id="ct-colour" value="${esc(t.colour)}"></label>
+    <span id="ct-colour-warn" class="dark-warn">${esc(darkColourWarning(t.colour))}</span><br>
+    <label class="note">Car perf (0–500) <input id="ct-perf" type="number" min="0" max="500" step="1" value="${t.perf}" style="width:90px"></label>
+    <label class="note">Reliability % <input id="ct-rel" type="number" min="50" max="100" step="0.5" value="${Math.round(t.rel * 1000) / 10}" style="width:90px"></label>
+    <label class="note">Starting money $M <input id="ct-money" type="number" step="0.5" value="${t.money}" style="width:90px"></label><br>
+    <label class="note">Relation
+      <select id="ct-stage">
+        <option value="0" ${!t.sup_stage ? "selected" : ""}>Independent</option>
+        <option value="1" ${t.sup_stage === 1 ? "selected" : ""}>Customer of…</option>
+        <option value="2" ${t.sup_stage === 2 ? "selected" : ""}>Junior team of…</option>
+      </select></label>
+    <label class="note">Supplier
+      <select id="ct-supplier"><option value="">— pick supplier —</option>${supplierOpts}</select></label>
+    ${lineupEditorHtml(t)}
+    <p><button data-custom-team-done>Done</button></p>`;
 }
 
 /* v0.4.2: the saves list is refreshed over plain HTTP (/api/saves),
@@ -2832,7 +3346,7 @@ function showImportNextStep(meta){
       if(joinPending) return;
       joinPending = true;
       const n = $("home-nick").value.trim() || "Player";
-      send({type:"create_from_save", save_id: e.target.dataset.createFromSave, nickname: n, colour: myColour});
+      send({type:"create_from_save", save_id: e.target.dataset.createFromSave, nickname: n});
     };
     homeBox.querySelector("[data-dismiss-import]").onclick = () => { homeBox.innerHTML = ""; };
   }
@@ -2864,7 +3378,7 @@ function renderGame(){
     : " — minor change every year; reg research softens the loss.";
   // v0.9.5 item 9: the calendar-length vote. Open from mid-season;
   // the result lands when regulation research opens.
-  const cv = c.calendar_vote;
+  const cv = c.voting_on === false ? null : c.calendar_vote;
   $("vote-card").classList.toggle("hidden", !cv);
   if(cv){
     if(cv.open){
@@ -2891,7 +3405,27 @@ function renderGame(){
   // (final standings + your two drivers head-to-head), and NEXT /
   // Start next season (only once the 3 rounds are done).
   const wb = c.phase === "winter_break";
-  $("winter-card").classList.toggle("hidden", !wb);
+  // v1.0.0 item 11: permanent WB pop-up (round + phase + waiting
+  // on) and the Phase 2 ordering page replacing the winter card,
+  // My team card and tabs while ordering is open.
+  const wbStatus0 = c.wb_status || {};
+  const ordering = wb && wbStatus0.phase === "picking" && !wbStatus0.done;
+  const popup = $("wb-popup");
+  if(wb){
+    const phaseLabel = wbStatus0.done ? "Done — start the next season"
+      : ordering ? "Phase 2 — ordering" : "Phase 1 — management";
+    const waitingOn = (wbStatus0.waiting || []).length
+      ? ` <span class="note">Waiting on: ${wbStatus0.waiting.map(esc).join(", ")}</span>` : "";
+    popup.innerHTML = `❄️ Winter break — Round ${wbStatus0.round || c.wb_round || 1} of 3 · ${phaseLabel}${waitingOn}`;
+    popup.classList.remove("hidden");
+  } else {
+    popup.classList.add("hidden");
+  }
+  $("wb-ordering-page").classList.toggle("hidden", !ordering);
+  $("winter-card").classList.toggle("hidden", !wb || ordering);
+  $("my-team-card").classList.toggle("hidden", ordering);
+  $("tabs-card").classList.toggle("hidden", ordering);
+  $("assistant-box").classList.toggle("hidden", ordering);
   $("save-host-only").classList.toggle("hidden", myId !== room.host_id);
   if(wb){
     const wbStatus = c.wb_status || {};
@@ -2965,7 +3499,7 @@ function renderGame(){
         });
       }
       const slotLabel = k => k === "tr" ? "Test & Reserve" : `Seat ${k.replace("seat", "")}`;
-      $("winter-picking-box").innerHTML = `<h3>Drivers who accepted your approaches</h3>
+      $("wb-ordering-box").innerHTML = `<h3>Drivers who accepted your approaches</h3>
         <p class="note">Rank them per slot — your top choice signs first. A driver wanted by two teams picks by their own preference (best-placed team first), so a lower choice can still sign. ✕ removes a driver from that slot.</p>` +
         slotKeys.map(k => {
           const list = wbPickState[k] || [];
@@ -3003,9 +3537,9 @@ function renderGame(){
         sendPicks(); renderGame();
       });
     } else if(picking){
-      $("winter-picking-box").innerHTML = `<p class="note">No driver accepted your approaches this round — hit NEXT to continue.</p>`;
+      $("wb-ordering-box").innerHTML = `<p class="note">No driver accepted your approaches this round — hit NEXT to continue.</p>`;
     } else {
-      $("winter-picking-box").innerHTML = "";
+      $("wb-ordering-box").innerHTML = "";
     }
     // v0.9.5 item 6: last round's signing results.
     const lastRes = c.wb_last_results || [];
@@ -3065,8 +3599,13 @@ function renderGame(){
         return entry ? historyTeamObj(entry) : null;
       };
       const rcColour = (teamId, teamName) => {
-        const live = teamId ? teamById(teamId) : c.teams.find(t => t.name === teamName);
-        return live ? live.colour : null;
+        // v1.0.0 item 3: a departed team keeps its colour + bold
+        // in the recap — resolve through the stored pool and the
+        // historic colours, never grey/plain.
+        const tm = rcTeam(teamId, teamName);
+        if(tm && tm.colour) return tm.colour;
+        const any = anyTeamByIdOrName(teamId, teamName);
+        return any ? any.colour : historicTeamColour(teamName);
       };
       const rcDrivers = (rc.drivers || []).map((d, i) => {
         const tm = rcTeam(d.team_id, d.team);
@@ -3200,7 +3739,21 @@ function renderMyTeam(){
   const devDrivers = [...(t.drivers || []), ...trs].filter(Boolean);
   const devLine = (t.dev_factor !== undefined && t.dev_factor !== null)
     ? `<p class="note">Driver development: <b>×${Number(t.dev_factor).toFixed(2)}</b> — ${devDrivers.map(d => `${splitName(d.name).last.toUpperCase()} +${Number(d.dev_contrib || 0).toFixed(3)}`).join(", ")}</p>` : "";
-  $("my-pools").innerHTML = `<p class="note">Banked research: Performance ${Number(t.perf_res || 0).toFixed(2)} · Reliability ${Number(t.reli_res || 0).toFixed(2)} · Reg research ${Number(t.reg_research || 0).toFixed(2)} $M${trs.filter(d => !d.ill_until_round).length ? ` · T&R research bonus ×${(1 + 0.25 * trs.filter(d => !d.ill_until_round).length).toFixed(2)}` : ""}</p>${devLine}`;
+  // v1.0.0 item 6: banked research shows Gross invested
+  // (emphasized) with the Net pool after cross-subtraction and
+  // the T&R multiplier — e.g. invest $4M perf + $1.5M reli shows
+  // Gross $4.00M / $1.50M even though the net pools moved by
+  // more/less than that.
+  const poolHtml = (gross, net) =>
+    `<p>Banked: <span class="gross">Gross ${money(gross || 0)}</span> ` +
+    `<span class="note">· Net pool ${Number(net || 0).toFixed(2)}</span></p>`;
+  if($("pools-perf")) $("pools-perf").innerHTML = poolHtml(t.perf_res_gross, t.perf_res);
+  if($("pools-reli")) $("pools-reli").innerHTML = poolHtml(t.reli_res_gross, t.reli_res);
+  if($("pools-note")) $("pools-note").textContent =
+    trs.filter(d => !d.ill_until_round).length
+      ? `T&R research bonus ×${(1 + 0.25 * trs.filter(d => !d.ill_until_round).length).toFixed(2)} on the net pool.`
+      : "";
+  $("my-pools").innerHTML = `<p class="note">Reg research banked: ${Number(t.reg_research || 0).toFixed(2)} $M</p>${devLine}`;
   if(t.finances){
     const f = t.finances;
     // v0.9.0 (3): the Finances tab is a TABLE now — net per race
@@ -3346,7 +3899,17 @@ function renderDriversTab(){
   // salary/rounds + $3.0M); shown upfront, charged on confirm.
   // Unaffordable drops are disabled with the amount in the title,
   // like the market's unaffordable seats.
+  // v1.0.0 junior lock: a driver locked by the parent team's
+  // forced within-junior swap cannot be dropped/swapped by this
+  // team for the rest of the season — buttons disabled with the
+  // reason (the server refuses too).
+  const locked = d => d.junior_lock_year !== null
+    && d.junior_lock_year !== undefined
+    && room.career && d.junior_lock_year === room.career.year;
+  const lockNote = d => locked(d)
+    ? ` <span class="note">🔒 Locked by your parent team's forced swap — only they can change this driver's role this season.</span>` : "";
   const dropBtn = d => {
+    if(locked(d)) return `<button class="danger" disabled title="Locked by your parent team's forced swap — only they can change this driver this season">Drop — locked 🔒</button>`;
     const fee = (d.break_fee === undefined || d.break_fee === null) ? null : d.break_fee;
     const label = fee === null ? "Drop" : `Drop — ${money(fee)}`;
     if(fee === null || fee <= t.money)
@@ -3362,7 +3925,7 @@ function renderDriversTab(){
     // they recover.
     const illDriver = d.ill_sub_for ? (driverById(d.ill_sub_for) || {}) : null;
     const subNote = illDriver ? ` <span class="note">(standing in for ${esc(illDriver.name || "an ill driver")}${genderBadge(illDriver.name || "", illDriver.gender)})</span>` : "";
-    return `<div class="bar-row"><b>Seat ${seat}</b> — ${driverNameHtml(d.name, col, d.cha, false)} <span class="note">(${d.age}, ${d.points} pts, ${d.contract_left} yr left, ${money(d.salary)}/yr, Dev +${(d.dev_contrib || 0).toFixed(3)})</span>${subNote}${hapHtml(d)}${actHtml(d)} ${dropBtn(d)}</div>`;
+    return `<div class="bar-row"><b>Seat ${seat}</b> — ${driverNameHtml(d.name, col, d.cha, false)} <span class="note">(${d.age}, ${d.points} pts, ${d.contract_left} yr left, ${money(d.salary)}/yr, Dev +${(d.dev_contrib || 0).toFixed(3)})</span>${subNote}${lockNote(d)}${hapHtml(d)}${actHtml(d)} ${dropBtn(d)}</div>`;
   }).join("");
   const trHtml = trs.length ? trs.map(d => {
     // v0.7.4: a T&R driver still racing in F2 cannot swap into a
@@ -3372,6 +3935,7 @@ function renderDriversTab(){
     // the button out with the reason, instead of letting you click
     // it and get an error.
     const swapBtn = s => {
+      if(locked(d)) return ` <button disabled title="Locked by your parent team's forced swap">Swap with Seat ${s} — locked 🔒</button>`;
       if(d.f2_tr){
         const occ = (t.drivers || []).find(x => x.id === t["driver" + s + "_id"]);
         if(!(occ && occ.ill_sub_for))
@@ -3383,7 +3947,7 @@ function renderDriversTab(){
     // illness and the round they return — with NO Swap/Promote or
     // Drop buttons (they cannot race, and cannot be released, until
     // they recover; the server refuses both).
-    return `<div class="bar-row">${driverNameHtml(d.name, col, d.cha, false)} <span class="note">(T&R, ${d.age}, ${d.contract_left} yr left, ${money(d.salary)}/yr, Dev +${(d.dev_contrib || 0).toFixed(3)})</span>${hapHtml(d)}${actHtml(d)}` +
+    return `<div class="bar-row">${driverNameHtml(d.name, col, d.cha, false)} <span class="note">(T&R, ${d.age}, ${d.contract_left} yr left, ${money(d.salary)}/yr, Dev +${(d.dev_contrib || 0).toFixed(3)})</span>${lockNote(d)}${hapHtml(d)}${actHtml(d)}` +
     (d.ill_until_round
       ? ` <span class="note">🤒 ${d.ill_label || "ill"} — out until Round ${d.ill_until_round}${d.ill_until_round >= seasonLen(room.career) ? " (back next season)" : ` (back for Round ${d.ill_until_round + 1})`}</span>`
       : (emptySeats.length
@@ -3435,7 +3999,7 @@ function renderDriversTab(){
   // the Drivers tab shows the newest 5 (v0.8.2: they used to pile
   // up all season with no limit at all).
   const notices = (myTeam && myTeam.notices) || [];
-  const noticesHtml = notices.length ? `<h3>Team notices</h3>` + notices.slice().reverse().map(n => `<div>📣 ${esc(n.text)} <span class="note">(R${n.round} ${n.year})</span></div>`).join("") : "";
+  const noticesHtml = notices.length ? `<h3>Team notices</h3>` + notices.slice(-5).reverse().map(n => `<div>📣 ${esc(n.text)} <span class="note">(R${n.round} ${n.year})</span></div>`).join("") : "";
   const msgs = (myTeam && myTeam.driver_messages) || [];
   const msgsHtml = msgs.length ? `<h3>Driver messages</h3>` + msgs.slice(-5).reverse().map(m => `<div>💬 <b>${esc(m.driver)}</b>: &ldquo;${esc(m.text)}&rdquo; <span class="note">(R${m.round} ${m.year})</span></div>`).join("") : "";
   box.innerHTML = `<p class="note">Your full roster — main drivers, Test &amp; Reserve, and academy juniors. Make lineup decisions here: swap or promote a T&R driver, drop a driver (break fee), or release an academy junior (free).</p>` +
@@ -3559,8 +4123,37 @@ function renderCheats(){
     traitsToggle.checked = !!d.team_traits_custom;
     traitsToggle.onchange = () => send({type:"cheat_team_traits_toggle", on: traitsToggle.checked});
   }
-  const traitShort = {invest: "Invest", save: "Save", balanced: "Balanced", supply: "Supply"};
-  const traitTxt = t => `${(t.traits || []).map(k => traitShort[k] || k).join(" + ") || "—"} · agg ${t.aggression ?? 3}`;
+  // v1.0.0 item 2: collapsible folders, all closed each time the
+  // menu opens (cheatFoldersOpen resets on open; edits re-render
+  // with the player's open folders kept).
+  const folder = (key, title, inner) =>
+    `<details class="cheat-folder" data-folder="${key}"${cheatFoldersOpen.has(key) ? " open" : ""}><summary>${title}</summary>${inner}</details>`;
+  $("cheats-folders").innerHTML =
+    folder("perf", "🏎️ Car performance", `<div id="cheats-perf"></div>`) +
+    folder("money", "💰 Finances & traits", `<div id="cheats-money"></div>`) +
+    folder("standings", "🏆 Standings",
+      `<h3>Drivers</h3><div id="cheats-drivers"></div><h3>Constructors</h3><div id="cheats-teams"></div>`) +
+    folder("drivers", "👥 Other drivers", `<div id="cheats-extra"></div>`) +
+    folder("grid", "🔀 Grid — force join / leave / swap", `<div id="cheats-grid"></div>`) +
+    (d.voting_on === false ? "" :
+      folder("votes", "🗳️ Calendar vote — bot votes", `<div id="cheats-votes"></div>`));
+  document.querySelectorAll("#cheats-folders .cheat-folder").forEach(f => {
+    f.ontoggle = () => {
+      if(f.open) cheatFoldersOpen.add(f.dataset.folder);
+      else cheatFoldersOpen.delete(f.dataset.folder);
+    };
+  });
+  const primaryShort = {invest: "Aggressive investments",
+    save: "Saves for the future", balanced: "Balanced"};
+  const traitTxt = t => {
+    const bt = t.bot_traits;
+    if(!bt) return "—";
+    const aux = [];
+    if(bt.aux && bt.aux.supply) aux.push(`Loves supplying L${bt.aux.supply}`);
+    if(bt.aux && bt.aux.full_house) aux.push(`Full house L${bt.aux.full_house}`);
+    return `${primaryShort[bt.primary] || bt.primary} L${bt.primary_level}` +
+      (aux.length ? ` + ${aux.join(" + ")}` : "");
+  };
   const best = Math.max(0.001, ...(d.teams || []).map(t => t.perf));
   // v0.9.6 item 1: the Car Perf chart is back to its clean
   // pre-v0.9.5 form (name, bar, perf) — traits live in the
@@ -3663,7 +4256,7 @@ function renderCheats(){
   const bv = d.bot_votes || {};
   const bvOpts = (bv.options || []).map(o =>
     `<option value="${o.delta}">${o.length} rounds (${o.delta > 0 ? "+" : ""}${o.delta})</option>`).join("");
-  $("cheats-votes").innerHTML =
+  if($("cheats-votes")) $("cheats-votes").innerHTML =
     `<p class="note">Set what each bot team votes for in this season's calendar-length vote (currently ${bv.season_length || "?"} rounds). An edited bot votes exactly that; "By formula" leaves it to the bot. ${bv.locked ? "<b>This season's vote has already happened — bot votes unlock next season.</b>" : "Editing stays open until the vote happens."}</p>` +
     (bv.teams || []).map(t =>
       `<div class="bar-row"><span style="width:130px">${teamNameHtml({name: t.name, colour: t.colour})}</span> ` +
@@ -3903,45 +4496,52 @@ function renderRelationsTab(box){
   if(junior){
     html += `<h3>Your junior team — ${teamNameHtml(junior)}</h3>`;
     html += `<p class="note">Junior share: ${esc(junior.name)} pays you 15% of its race prize after each race — you received <b>+${money(t.junior_share_received_last_race || 0)}</b> last race · ${money(t.junior_share_received_season || 0)} this season.</p>`;
-    const jDrivers = c.drivers.filter(d =>
-      (d.team_id === junior.id && (d.status === "f1" || d.status === "tr")) ||
-      d.academy_team_id === junior.id);
-    if(jDrivers.length){
-      // v0.9.0 (7): the target picker shows the seat number AND the
-      // driver in it — "Seat 1 (Max Verstappen)" — so the player
-      // knows exactly who the junior driver is swapping with. There
-      // is no separate swap picker any more (it let the player pick
-      // a NON-occupant as the swap partner, which orphaned the
-      // seat's real driver — the server now always swaps with the
-      // seat's occupant). An empty seat takes them straight in.
-      const seat1 = driverById(t.driver1_id);
-      const seat2 = driverById(t.driver2_id);
-      html += `<p class="note">Promote a junior driver into your team — any time, no break fee. Pick the driver and the seat: an occupied seat swaps with the driver in it (shown in brackets); an empty seat takes them straight in.</p>`;
-      html += `<select class="rel-promote-driver">${jDrivers.map(d => `<option value="${d.id}">${esc(d.name)} (${d.status === "f1" ? "main" : d.status === "tr" ? "T&R" : "academy"}, ${money(d.salary)}/yr)</option>`).join("")}</select> <select class="rel-promote-target"><option value="seat1">Seat 1${seat1 ? ` (${esc(seat1.name)})` : " (empty)"}</option><option value="seat2">Seat 2${seat2 ? ` (${esc(seat2.name)})` : " (empty)"}</option><option value="tr">Your T&amp;R</option></select> <button data-rel-promote>Promote / Swap</button>`;
-    } else {
-      html += `<p class="note">${esc(junior.name)} has no drivers to promote right now.</p>`;
-    }
-    // v0.9.0 (8): the parent CHOOSES the junior team's lineup — force
-    // a driver into / out of the junior team. It costs a $0.5M BRIBE,
-    // paid TO the junior team; the junior team still pays the driver's
-    // salary. Works on a human or a bot junior team (the junior team
-    // decides for itself only when the parent does not force it).
-    // Drivers: free agents / F2 (to force IN), your own main/T&R
-    // drivers (to force IN), and the junior team's main/T&R drivers
-    // (to force OUT — pick Release). An occupied junior seat releases
-    // its driver to free agents, no break fee.
-    const forceIn = c.drivers.filter(d =>
-      (d.status === "free" || d.status === "f2") ||
-      (d.team_id === myTeamId && (d.status === "f1" || d.status === "tr")));
-    const forceOut = c.drivers.filter(d =>
-      d.team_id === junior.id && (d.status === "f1" || d.status === "tr"));
-    const forceDrivers = [...forceIn.map(d => ({d, tag: d.team_id === myTeamId ? "yours" : (d.status === "f2" ? "F2" : "free agent")})),
-                          ...forceOut.map(d => ({d, tag: "junior team"}))];
-    const jSeat1 = driverById(junior.driver1_id);
-    const jSeat2 = driverById(junior.driver2_id);
-    html += `<h3>Force ${teamNameHtml(junior)}'s lineup — $0.5M bribe</h3>`;
-    html += `<p class="note">Force a driver into or out of ${esc(junior.name)}. The $0.5M bribe is paid TO ${esc(junior.name)}; they still pay the driver's salary. If you force a driver into an occupied seat, the driver in it is released to free agents (no break fee).</p>`;
-    html += `<select class="rel-force-driver">${forceDrivers.map(x => `<option value="${x.d.id}">${esc(x.d.name)} (${x.tag}, ${money(x.d.salary)}/yr)</option>`).join("")}</select> <select class="rel-force-target"><option value="jseat1">Junior Seat 1${jSeat1 ? ` (${esc(jSeat1.name)})` : " (empty)"}</option><option value="jseat2">Junior Seat 2${jSeat2 ? ` (${esc(jSeat2.name)})` : " (empty)"}</option><option value="jtr">Junior T&amp;R</option><option value="release">Release to free agents</option></select> <button data-rel-force>Force lineup ($0.5M)</button>`;
+    // v1.0.0 item 1: full junior lineup management. The parent
+    // manages the junior lineup like its own, plus cross-team
+    // moves (promote junior -> parent any role, demote parent ->
+    // junior, swap across teams), swap within the junior team,
+    // drop a junior driver to free agency, promote junior T&R ->
+    // junior main (swap or replace), add a free-agent / F2 driver
+    // to the junior team. A human junior cannot refuse. Every
+    // forced action costs the $0.5M force fee paid TO the junior
+    // team; fully dropping a driver (Release, or Replace sending
+    // the displaced main driver to free agency) ALSO costs that
+    // driver's normal contract break cost, paid by the parent
+    // (Matthew, 2026-12-21). The full bill shows before confirming.
+    const roleOf = d => d.status === "f1" ? "main"
+      : d.status === "tr" ? "T&R" : "Academy";
+    const onTeam = (d, tm) =>
+      (d.team_id === tm.id && (d.status === "f1" || d.status === "tr"))
+      || d.academy_team_id === tm.id;
+    const optGroup = (label, list) => list.length
+      ? `<optgroup label="${label}">${list.map(d =>
+          `<option value="${d.id}">${esc(d.name)} (${roleOf(d)}, ${money(d.salary)}/yr)</option>`).join("")}</optgroup>`
+      : "";
+    const external = c.drivers.filter(d =>
+      (d.status === "free" || d.status === "f2") && !d.team_id);
+    const seatOpt = (tm, n, val) => {
+      const occ = driverById(n === 1 ? tm.driver1_id : tm.driver2_id);
+      return `<option value="${val}">${esc(tm.name)} Seat ${n}${occ ? ` (${esc(occ.name)})` : " (empty)"}</option>`;
+    };
+    html += `<h3>Manage ${teamNameHtml(junior)}'s lineup</h3>`;
+    html += `<p class="note">Force any lineup move — ${esc(junior.name)} cannot refuse, even if a human runs them. Every forced action costs a <b>$0.50M force fee</b> paid to ${esc(junior.name)} (they pay the moved driver's salary; contracts keep their years left). <b>Swapping / promoting / demoting costs nothing more.</b> Fully <b>dropping</b> a driver — Release, or Replace sending the displaced main driver to free agency — also costs that driver's normal <b>contract break cost, paid by you</b>. The full bill shows below before you confirm. A forced <b>swap within ${esc(junior.name)}</b> also <b>locks both drivers</b> for the rest of the season: ${esc(junior.name)} cannot drop or swap them out — only you can change them (illness stand-ins still work; the lock clears at season rollover). A driver you <b>demote from your team into ${esc(junior.name)}</b> is locked the same way.</p>`;
+    html += `<p><select class="rel-junior-driver">` +
+      optGroup(`${junior.name} drivers`, c.drivers.filter(d => onTeam(d, junior))) +
+      optGroup("Your drivers", c.drivers.filter(d => onTeam(d, t))) +
+      optGroup("Free agents / F2 (into junior team)", external) +
+      `</select> → <select class="rel-junior-target">` +
+      seatOpt(junior, 1, "junior:seat:1") + seatOpt(junior, 2, "junior:seat:2") +
+      `<option value="junior:tr">${esc(junior.name)} T&amp;R</option>` +
+      `<option value="junior:academy">${esc(junior.name)} Academy</option>` +
+      seatOpt(t, 1, "parent:seat:1") + seatOpt(t, 2, "parent:seat:2") +
+      `<option value="parent:tr">Your T&amp;R</option>` +
+      `<option value="parent:academy">Your Academy</option>` +
+      `<option value="junior:release">Release from ${esc(junior.name)} (free agency)</option>` +
+      `</select> <select class="rel-junior-mode">` +
+      `<option value="swap">Swap (occupant takes their old slot)</option>` +
+      `<option value="replace">Replace (occupant → free agency)</option>` +
+      `</select> <button data-rel-junior>Force move</button></p>` +
+      `<p class="note" data-rel-junior-bill></p>`;
   }
   box.innerHTML = html;
   // Wire the actions (all scoped to this box — the tab and the
@@ -4077,29 +4677,65 @@ function renderRelationsTab(box){
   });
   box.querySelectorAll("[data-rel-wanted-remove]").forEach(b => b.onclick = () =>
     send({type:"remove_wanted", driver_id: b.dataset.driverId, target_team_id: b.dataset.targetTeam}));
-  // v0.6.6: promote a junior driver into the parent team.
-  const promoteBtn = box.querySelector("[data-rel-promote]");
-  if(promoteBtn) promoteBtn.onclick = () => {
-    const drv = box.querySelector(".rel-promote-driver");
-    const tgt = box.querySelector(".rel-promote-target");
-    if(!drv || !drv.value || !tgt || !tgt.value){ showErr("game-err", "Pick a driver and a seat."); return; }
-    const target = tgt.value === "tr" ? {kind: "tr"}
-      : {kind: "seat", seat: tgt.value === "seat1" ? 1 : 2};
-    // v0.9.0 (7): no swap_driver_id any more — the server always
-    // swaps with the seat's occupant (see the target picker above).
-    send({type:"promote_junior_driver", junior_driver_id: drv.value, target});
-  };
-  // v0.9.0 (8): force a driver into / out of the junior team.
-  const forceBtn = box.querySelector("[data-rel-force]");
-  if(forceBtn) forceBtn.onclick = () => {
-    const drv = box.querySelector(".rel-force-driver");
-    const tgt = box.querySelector(".rel-force-target");
-    if(!drv || !drv.value || !tgt || !tgt.value){ showErr("game-err", "Pick a driver and a target."); return; }
-    const target = tgt.value === "release" ? {kind: "release"}
-      : tgt.value === "jtr" ? {kind: "tr"}
-      : {kind: "seat", seat: tgt.value === "jseat1" ? 1 : 2};
-    send({type:"force_junior_lineup", driver_id: drv.value, target});
-  };
+  // v1.0.0 item 1: junior lineup manager wiring + live bill.
+  // The break-cost estimate mirrors the server formula exactly:
+  // rounds_remaining x salary/rounds + $3.0M, rounds_remaining =
+  // rounds left this season + (contract years after this season
+  // x rounds); in the winter break, contract years x rounds.
+  const jDrv = box.querySelector(".rel-junior-driver");
+  const jTgt = box.querySelector(".rel-junior-target");
+  const jMode = box.querySelector(".rel-junior-mode");
+  const jBill = box.querySelector("[data-rel-junior-bill]");
+  const jBtn = box.querySelector("[data-rel-junior]");
+  if(jDrv && jTgt && jMode && junior){
+    const breakFee = d => {
+      if(!d) return 0;
+      const n = seasonLen(c);
+      const years = Math.max(0, d.contract_left || 0);
+      const rr = c.phase === "winter_break" ? years * n
+        : (n - c.round + 1) + Math.max(0, years - 1) * n;
+      return Math.round((rr * (d.salary || 0) / n + 3.0) * 100) / 100;
+    };
+    const billFor = () => {
+      const d = driverById(jDrv.value);
+      const [teamKey, kind, seat] = jTgt.value.split(":");
+      const tm = teamKey === "junior" ? junior : t;
+      let dropped = null;
+      if(kind === "release"){
+        if(d && (d.status === "f1" || d.status === "tr")) dropped = d;
+      } else if(kind === "seat" && jMode.value === "replace"){
+        const occ = driverById(seat === "1" ? tm.driver1_id : tm.driver2_id);
+        if(occ && (!d || occ.id !== d.id)) dropped = occ;
+      }
+      const fee = dropped ? breakFee(dropped) : 0;
+      return {d, teamKey, kind, seat, dropped, fee,
+              total: Math.round((0.5 + fee) * 100) / 100};
+    };
+    const syncBill = () => {
+      const b = billFor();
+      jMode.disabled = b.kind !== "seat";
+      if(jBill) jBill.innerHTML = b.dropped
+        ? `Bill: <b>${money(b.total)}</b> — $0.50M force fee to ${esc(junior.name)} + <b>${money(b.fee)} contract break cost for ${esc(b.dropped.name)}</b>, paid by you. ${esc(b.dropped.name)} becomes a free agent.`
+        : `Bill: <b>${money(b.total)}</b> — $0.50M force fee to ${esc(junior.name)} only (nobody is dropped).`;
+    };
+    [jDrv, jTgt, jMode].forEach(el => el.onchange = syncBill);
+    syncBill();
+    if(jBtn) jBtn.onclick = () => {
+      const b = billFor();
+      if(!b.d){ showErr("game-err", "Pick a driver."); return; }
+      const msg = {type: "junior_lineup", driver_id: b.d.id,
+        target_team: b.teamKey, target_kind: b.kind,
+        target_seat: b.kind === "seat" ? parseInt(b.seat, 10) : null,
+        mode: b.kind === "seat" ? jMode.value : "add"};
+      if(b.dropped){
+        openConfirm("Force this drop?",
+          `${b.dropped.name} will be dropped to free agency. You pay the full bill: ${money(b.total)} — $0.50M force fee to ${junior.name} + ${money(b.fee)} contract break cost for ${b.dropped.name}.`,
+          () => send(msg));
+      } else {
+        send(msg);
+      }
+    };
+  }
 }
 
 function renderTabs(){
@@ -4116,20 +4752,48 @@ function renderTabs(){
   // v0.8.1: the tuning input shows the team's ACTUAL current tuning
   // (it used to hardcode 0), and the label names the driver it
   // favours — tuning follows the driver, not the seat.
-  const tunBox = $("tuning-val");
+  // v1.0.0 item 7: the tuning line — 7 circular buttons in a
+  // line, Driver 1 (higher in the standings) on the left, Driver
+  // 2 on the right, bold coloured surnames on the sides, labels
+  // 3-2-1-0-1-2-3 above the buttons. Grey by default with a
+  // darker outline; the active button takes the team colour.
+  // Internal tuning sign is unchanged (+ favours the Seat 1
+  // driver); the line maps onto it by which side Seat 1 sits.
+  const tunLine = $("tuning-line");
   const tunLabel = $("tuning-label");
-  if(tunBox){
+  if(tunLine){
     const mt = myTeamId ? (c.teams || []).find(t => t.id === myTeamId) : null;
-    tunBox.value = mt ? (mt.tuning || 0) : 0;
-    if(tunLabel && mt){
-      const d1 = mt.driver1_id ? (c.drivers || []).find(d => d.id === mt.driver1_id) : null;
-      const d2 = mt.driver2_id ? (c.drivers || []).find(d => d.id === mt.driver2_id) : null;
+    if(mt){
+      const seat1 = mt.driver1_id ? driverById(mt.driver1_id) : null;
+      const seat2 = mt.driver2_id ? driverById(mt.driver2_id) : null;
+      const leftIsSeat1 = !seat2 || !seat1
+        || (seat1.points || 0) >= (seat2.points || 0);
+      const left = leftIsSeat1 ? seat1 : seat2;
+      const right = leftIsSeat1 ? seat2 : seat1;
       const tun = mt.tuning || 0;
-      tunLabel.textContent = tun === 0
-        ? "Tuning 0 — no driver favoured."
-        : (tun > 0
-          ? `Tuning +${tun} — favours ${d1 ? d1.name : "Driver 1"}, hurts ${d2 ? d2.name : "Driver 2"}.`
-          : `Tuning ${tun} — favours ${d2 ? d2.name : "Driver 2"}, hurts ${d1 ? d1.name : "Driver 1"}.`);
+      const sideHtml = d => d
+        ? `<span class="tuning-side" style="color:${mt.colour}">${esc(splitName(d.name).last)}</span>`
+        : `<span class="tuning-side">—</span>`;
+      const btns = [0, 1, 2, 3, 4, 5, 6].map(i => {
+        const favourLeft = 3 - i;
+        const value = leftIsSeat1 ? favourLeft : -favourLeft;
+        const active = value === tun;
+        return `<span class="tuning-btn-wrap"><span class="tuning-num">${Math.abs(favourLeft)}</span>
+          <button type="button" class="tuning-btn${active ? " active" : ""}"
+            data-tuning="${value}" title="Tuning ${value > 0 ? "+" : ""}${value}"
+            ${active ? `style="background:${mt.colour}"` : ""}></button></span>`;
+      }).join("");
+      tunLine.innerHTML = `<div class="tuning-line">${sideHtml(left)}
+        <div class="tuning-btns">${btns}</div>${sideHtml(right)}</div>`;
+      tunLine.querySelectorAll("[data-tuning]").forEach(b => b.onclick = () =>
+        send({type:"tuning", value: parseInt(b.dataset.tuning, 10)}));
+      if(tunLabel){
+        tunLabel.textContent = tun === 0
+          ? "Tuning 0 — no driver favoured. Tap a circle toward the driver you favour."
+          : `Tuning ${tun > 0 ? "+" : ""}${tun} — favours ${tun > 0 ? (seat1 ? seat1.name : "Seat 1") : (seat2 ? seat2.name : "Seat 2")}.`;
+      }
+    } else {
+      tunLine.innerHTML = `<p class="note">Pick a team to set tuning.</p>`;
     }
   }
   if(regBox){
@@ -4151,7 +4815,7 @@ function renderTabs(){
         : "";
       regBox.innerHTML = `<p><b>Next regulations (${esc(rv.kind)} ${rv.year || ""}): ${rv.adapted_pct}% fitted · ${rv.unadapted_pct}% still to adapt</b></p>` +
         `<div class="bar-track" style="max-width:420px"><div class="bar-fill" style="width:${rv.adapted_pct}%; background:#2ecc71"></div></div>` +
-        `<p class="note">${fully ? "Fully adapted ✓ — regulation research is open." : `Cost to adapt the rest: ${money(rv.adapt_cost)} ($0.30M per point).${hitTxt}`} Regulation research so far: ${money(rv.research)}.</p>` + lastResult;
+        `<p class="note">${fully ? "Fully adapted ✓ — regulation research is open." : `Cost to adapt the rest: ${money(rv.adapt_cost)} ($0.50M per point).${hitTxt}`} Regulation research so far: ${money(rv.research)}.</p>` + lastResult;
       $("btn-reg-research").disabled = !fully;
       $("btn-reg-adapt").disabled = fully;
       $("btn-reg-adapt-10").disabled = fully;
@@ -4493,7 +5157,7 @@ function renderTabs(){
         // v0.9.1 (2): a departed team's drivers keep its colours —
         // the stored pool is consulted, not just the live grid.
         const tm = anyTeamByIdOrName(x.team_id, x.team);
-        const col = tm ? tm.colour : "#8b949e";
+        const col = tm ? tm.colour : (historicTeamColour(x.team) || "#e6edf3");
         return `<div style="color:${col}; font-weight:700">${esc(driverInitials(x.driver))}</div>`;
       }).join("");
       const win = (r.top3 || [])[0];
@@ -4520,7 +5184,7 @@ function renderTabs(){
       if(!race) return `<td><div class="hist-cell na">N/A</div></td>`;
       const [raceName, podium] = race;
       const tops = (podium || []).map(([drv, tmName]) => {
-        const col = historicTeamColour(tmName) || "#8b949e";
+        const col = historicTeamColour(tmName) || "#e6edf3";
         return `<div style="color:${col}; font-weight:700">${esc(driverInitials(drv))}</div>`;
       }).join("");
       const winCol = podium && podium[0] ? historicTeamColour(podium[0][1]) : null;
@@ -4594,7 +5258,10 @@ function renderTabs(){
   // v0.8.0: History keeps race + champion history; transfers,
   // retirement rumours and the new media feed live in Media &
   // Rumours. Every section is collapsible.
-  $("history-box").innerHTML = `<details open><summary>Race history</summary>${hist}</details><details open><summary>Champion history</summary>${champs}</details>`;
+  // v1.0.0 item 8: Driver Transfers (default OPEN) above Rumours
+  // (default CLOSED) in the History tab. The transfers/rumours
+  // HTML is built just below and appended here.
+  $("history-box").innerHTML = `<details open><summary>Race history</summary>${hist}</details><details open><summary>Champion history</summary>${champs}</details><div id="history-transfers"></div>`;
   // v0.8.0: the media feed — newest first, PlanetF1-style rumours
   // (some true, some not), plus transfers and retirement rumours.
   const media = [...(c.media_rumours || [])].reverse();
@@ -4611,9 +5278,13 @@ function renderTabs(){
     const label = typeof t === "string" ? "" : (t.label || "");
     return `<div>${styleNames(text)}${label ? ` <span class="note">(${esc(label)})</span>` : ""}</div>`;
   }).join("");
-  $("media-box").innerHTML = `<details open><summary>Media rumours</summary>${mediaHtml}</details>` +
-    `<details><summary>Driver transfers</summary>${transfersHtml || "<p class='note'>None yet.</p>"}</details>` +
-    `<details><summary>Retirement rumours</summary><button class="secondary" id="btn-rumours">Check retirement rumours</button><div id="rumours-box"><p class="note">Retirement chance starts at age 30 and rises gently with age — but a driver in a better position is less likely to go: performing well, scoring a big share of the team's points, in a frontrunning car, with a high reputation, or in a team on the way up. There is no maximum retirement age — a driver still performing at 50+ stays.</p></div></details>`;
+  $("media-box").innerHTML = `<details open><summary>Media rumours</summary>${mediaHtml}</details>`;
+  const histTransfers = $("history-transfers");
+  if(histTransfers){
+    histTransfers.innerHTML =
+      `<details open><summary>Driver Transfers</summary>${transfersHtml || "<p class='note'>None yet.</p>"}</details>` +
+      `<details><summary>Rumours</summary><button class="secondary" id="btn-rumours">Check retirement rumours</button><div id="rumours-box"><p class="note">Retirement chance starts at age 30 and rises gently with age — but a driver in a better position is less likely to go: performing well, scoring a big share of the team's points, in a frontrunning car, with a high reputation, or in a team on the way up. There is no maximum retirement age — a driver still performing at 50+ stays.</p></div></details>`;
+  }
   document.querySelectorAll("[data-gp]").forEach(b => b.onclick = () => { viewingGP = parseInt(b.dataset.gp); renderTabs(); });
   // v0.9.6 item 3: the Race History checkbox — toggling it
   // re-renders the table truncated or whole (entering the tab
@@ -4636,12 +5307,22 @@ function renderTabs(){
 // is no fixed 300ms race any more. joinPending stops a double-click
 // from creating two rooms (the second click is ignored until the first
 // is answered with a "joined" or an "error").
-$("btn-create").onclick = () => { if(joinPending) return; joinPending = true; const n = $("home-nick").value.trim() || "Player"; send({type:"create_room", nickname:n, colour:myColour}); };
-$("btn-join").onclick = () => { if(joinPending) return; const n = $("home-nick").value.trim() || "Player"; const code = $("home-code").value.trim().toUpperCase(); if(!code){ showErr("home-err", "Type a room code to join."); return; } joinPending = true; send({type:"join_room", code, nickname:n, colour:myColour}); };
+/* v1.0.0 item 4: nickname first, then Create / Join / Settings. */
+function homeNickname(){
+  const n = $("home-nick").value.trim();
+  if(!n){ showErr("home-err", "Enter your nickname first."); $("home-nick").focus(); return null; }
+  return n;
+}
+$("btn-create").onclick = () => { if(joinPending) return; const n = homeNickname(); if(!n) return; joinPending = true; send({type:"create_room", nickname:n}); };
+$("btn-join-show").onclick = () => {
+  if(!homeNickname()) return;
+  $("join-panel").classList.remove("hidden");
+  $("home-code").focus();
+};
+$("btn-join").onclick = () => { if(joinPending) return; const n = homeNickname(); if(!n) return; const code = $("home-code").value.trim().toUpperCase(); if(!code){ showErr("home-err", "Type a room code to join."); return; } joinPending = true; send({type:"join_room", code, nickname:n}); };
 $("btn-settings").onclick = () => toggleInlinePopup("settings", "Settings");
 $("btn-settings-min").onclick = () => minimizePopup("settings");
 $("btn-settings-close").onclick = () => closePopup("settings");
-$("set-chart").onchange = e => { chartDefault = e.target.checked; };
 // v0.8.2: the two music volume sliders control the SAME setting —
 // either one updates the stored value and both stay in sync.
 $("music-volume-home").oninput = e => setMusicVolume(parseInt(e.target.value, 10));
@@ -4657,6 +5338,8 @@ $("btn-song-close").onclick = hideSongPopup;
 $("btn-music-skip").onclick = () => send({type: "music_skip_vote"});
 $("set-song-popup").onchange = e => setSongPopupEnabled(e.target.checked);
 $("set-song-popup").checked = songPopupEnabled();
+$("set-song-popup-home").onchange = e => setSongPopupEnabled(e.target.checked);
+$("set-song-popup-home").checked = songPopupEnabled();
 $("set-assistant").onchange = e => send({type: "assistant_toggle", on: e.target.checked});
 // v0.8.5 (10): the skip-vote countdown ticks once a second while
 // the Music tab is open, so it stays live between broadcasts.
@@ -4664,17 +5347,35 @@ setInterval(() => {
   const tab = $("tab-music");
   if(tab && !tab.classList.contains("hidden")) renderSkipVote();
 }, 1000);
-$("btn-exit").onclick = () => { $("home-exit-note").classList.remove("hidden"); };
 $("btn-copy-link").onclick = () => { const url = location.origin + "/?code=" + room.code;
   if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(url).then(() => showOk("lobby-err", "Join link copied."), () => showOk("lobby-err", "Join link: " + url)); }
   else showOk("lobby-err", "Join link: " + url); };
-$("btn-view-saves").onclick = () => window.open("/api/saves", "_blank");
 $("lobby-chart").onchange = e => send({type:"update_settings", chart_on: e.target.checked});
-$("btn-refresh-saves").onclick = refreshSaves;
-$("btn-new-career").onclick = () => {
+/* v1.0.0 item 4: career setup changes go to the server at once
+   (type switch rebuilds where needed; Ready Up resets). */
+function sendSetup(){
   const len = Math.max(12, Math.min(24, parseInt($("career-season-length").value, 10) || 16));
-  send({type:"new_career", name: $("career-name").value.trim() || "My F1 Career", season_length: len});
+  send({type:"setup_career", name: $("career-name").value.trim() || "My F1 Career",
+        career_type: $("setup-type").value, season_length: len,
+        voting_on: $("setup-voting").value === "on"});
+}
+$("setup-type").onchange = () => { lobbyEditMode = false; gridDraft = null; customDraft = null; sendSetup(); };
+$("setup-voting").onchange = sendSetup;
+$("career-season-length").onchange = sendSetup;
+$("career-name").onchange = sendSetup;
+$("btn-import").onclick = openImportSaves;
+$("btn-edit-grid").onclick = () => {
+  lobbyEditMode = true;
+  gridDraft = {};
+  room.career.teams.forEach(t => gridDraft[t.id] = lineupFromTeam(t));
+  renderLobby();
 };
+$("btn-save-grid").onclick = saveGridEdit;
+$("btn-ready").onclick = () => {
+  const me = room.players.find(p => p.player_id === myId);
+  send({type:"set_ready", ready: !(me && me.ready)});
+};
+$("custom-colour-any").oninput = e => { customTeamColour = e.target.value; syncCustomColourWarn(); };
 $("btn-create-custom").onclick = () => {
   // v0.9.0 (5): a stored team (no custom name/colour) or a fully
   // custom team (name + the 15-colour picker). Both need 2 drivers
@@ -4697,9 +5398,10 @@ $("btn-results-leave").onclick = () => { sessionStorage.removeItem("f1code"); se
 $("btn-next-season").onclick = () => send({type:"start_next_season"});
 $("btn-submit-offers").onclick = () => { if(!wbOffers.length){ showErr("game-err", "No approaches to submit yet — pick drivers in the Driver Market tab."); return; } send({type:"winter_offers", offers: wbOffers}); wbOffers = []; };
 $("btn-winter-next").onclick = () => send({type:"winter_next"});
-$("btn-research").onclick = () => send({type:"research", priority: $("res-priority").value, amount: parseFloat($("res-amount").value)});
+$("btn-wb-order-next").onclick = () => send({type:"winter_next"});
+$("btn-research-perf").onclick = () => send({type:"research", priority: "perf", amount: parseFloat($("res-perf-amount").value)});
+$("btn-research-reli").onclick = () => send({type:"research", priority: "reliability", amount: parseFloat($("res-reli-amount").value)});
 $("btn-develop").onclick = () => send({type:"develop"});
-$("btn-tuning").onclick = () => send({type:"tuning", value: parseInt($("tuning-val").value)});
 $("btn-reg-research").onclick = () => send({type:"reg_research", amount: parseFloat($("reg-amount").value)});
 $("btn-reg-adapt").onclick = () => send({type:"reg_adapt"});
 $("btn-reg-adapt-10").onclick = () => send({type:"reg_adapt", points: 10});
@@ -4719,7 +5421,6 @@ document.querySelectorAll(".tab-group button").forEach(b => b.onclick = () => {
   // (last 5 seasons only) on every visit to the History tab.
   if(b.dataset.tab === "history"){ histRecentOnly = true; renderTabs(); }
 });
-$("import-file").onchange = e => { if(e.target.files[0]) importFile(e.target.files[0], "lobby-err"); };
 $("import-file-home").onchange = e => { if(e.target.files[0]) importFile(e.target.files[0], "home-err"); };
 $("import-file-game").onchange = e => { if(e.target.files[0]) importFile(e.target.files[0], "game-err"); };
 
@@ -4738,7 +5439,7 @@ applyMusicVolume();
   const code = (q.get("code") || "").toUpperCase();
   const savedCode = sessionStorage.getItem("f1code"), savedPlayer = sessionStorage.getItem("f1player");
   if(savedCode && savedPlayer){ send({type:"rejoin", code: savedCode, player_id: savedPlayer}); }
-  else if(code){ $("home-code").value = code; }
+  else if(code){ $("home-code").value = code; $("join-panel").classList.remove("hidden"); $("home-nick").focus(); }
 })();
 </script>
 </body>
