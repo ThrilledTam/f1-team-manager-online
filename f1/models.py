@@ -8,8 +8,8 @@ import copy
 import uuid
 
 CUSTOM_COLOURS = [
-    "#e67e22", "#f39c12", "#9b59b6", "#fd79a8", "#8B4513",
-    "#2D3436", "#7CB342", "#C3B091", "#AD1457", "#827717",
+    "#e67e22", "#f39c12", "#9b59b6", "#fd79a8", "#B5651D",
+    "#636E72", "#7CB342", "#C3B091", "#E84393", "#827717",
     # v0.9.0 (9): 5 more, unique RGBs vs the 10 above, vs every grid
     # team colour and every stored-team colour (builder's picks,
     # correctable — Matthew asked for 5 more, no names given):
@@ -220,8 +220,12 @@ def make_team(data, team_id=None):
         "junior_share_received_last_race": 0.0,
         "junior_share_received_season": 0.0,
         "tuning": 0,
-        "perf_res": 0.0,           # $M of performance research banked
-        "reli_res": 0.0,           # $M of reliability research banked
+        "perf_res": 0.0,           # $M of performance research banked (net)
+        "reli_res": 0.0,           # $M of reliability research banked (net)
+        # v1.0.0: gross $M invested since the last Develop, before
+        # cross-subtraction / T&R multiplication — display only.
+        "perf_res_gross": 0.0,
+        "reli_res_gross": 0.0,
         "reg_research": 0.0,       # $M invested toward the NEXT reg change
         # v0.4: regulation adaptation state (feature 7). Initialised
         # at the start of round 7 for next season's regulations:
@@ -239,14 +243,14 @@ def make_team(data, team_id=None):
         # reliability hit at the rollover.
         "reg_unadapted_initial": 0.0,
         "reg_pending": False,
-        # v0.9.5 item 3: bot team traits — 1-2 of "invest" / "save"
-        # / "balanced" / "supply" plus an aggression level 1-5.
-        # An empty list means "not assigned yet" (a stored team
-        # randomises on first joining; a returning team keeps its
-        # list). Shown and edited only in the cheats menu; they
-        # steer bot decisions only (inert while human-run).
-        "traits": [],
-        "aggression": 3,
+        # v1.0.0: bot team traits — one Primary trait ("invest" /
+        # "save" / "balanced") with its own aggression level 1-5,
+        # plus Auxiliary traits ("supply", "full_house") each with
+        # a level 1-5 or 0 = off. None means "not assigned yet" (a
+        # stored team randomises on first joining; a returning team
+        # keeps its traits). Shown and edited only in the cheats
+        # menu; they steer bot decisions only (inert while human-run).
+        "bot_traits": None,
         # v0.9.5 item 4: relation-quality tracking (customer side)
         # — donations received from the current supplier during
         # this tie, and the year the tie started. Reset whenever
@@ -437,6 +441,14 @@ def new_career_dict(name, host_nickname, chart_on=True):
         "season_length": 12,
         "next_season_length": None,
         "calendar_vote": None,
+        # v1.0.0: lobby career setup — career type ("stock" /
+        # "modified" / "custom"), career year (2026 preset; the
+        # 2027 preset arrives in a later update), and whether the
+        # calendar-length vote runs at all (Off = length locked
+        # for the whole career, vote UI hidden entirely).
+        "career_type": "stock",
+        "career_year": 2026,
+        "voting_on": True,
         # v0.9.7 item 4: cheats-menu bot-vote edits for the calendar
         # vote — team_id -> delta. An edited bot votes exactly that
         # delta when the vote opens; editing locks once the vote has

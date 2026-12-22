@@ -35,7 +35,7 @@ from .rules import (
     DRIVER_REP_CHAMPION_BONUS, DRIVER_REP_CHAMPION_BONUS_NON_TOP,
     DRIVER_REP_F2_CHAMPION_BONUS, DRIVER_REP_SEASON_CAP,
     DRIVER_REP_SEASON_RATE, ILLNESS_CHANCE, ILLNESS_MAX_ROUNDS,
-    ILLNESS_MIN_ROUNDS, REG_ADAPT_COST_PER_POINT, REG_OPENS_ROUND,
+    ILLNESS_MIN_ROUNDS, PERF_MAX, REG_ADAPT_COST_PER_POINT, REG_OPENS_ROUND,
     REG_MAJOR_TARGET, REG_MINOR_TARGET, TR_FINE_FREE_COUNT,
     TR_RESEARCH_BONUS, WINTER_BREAK_ROUNDS, add_perf_gain, add_rel_gain,
     approach_marginal_cost, approach_total_cost, calendar_vote_options,
@@ -147,74 +147,156 @@ def vote_open_round(career):
     return season_length(career) // 2
 
 
-# v0.9.5 item 3: bot team traits. A bot team has 1-2 traits; its
-# aggression (1-5) scales how strongly the traits bend decisions
-# (1 = near-baseline, 5 = full trait effect). Trait parameters:
-#   ramp_exp      — exponent of the reg-saving ramp through the
-#                   season (lower = saves earlier)
+# v1.0.0 item 12: bot team traits, revamped. Every bot team has
+# exactly ONE Primary trait ("invest" Aggressive investments /
+# "save" Saves for the future / "balanced" Balanced) and any number
+# of Auxiliary traits ("supply" Loves supplying, "full_house" Full
+# house — loves hiring T&R + Academy drivers). EACH trait carries
+# its own aggression level 1-5 (no general aggression any more):
+# level 5 maximises that department, level 1 is only slightly above
+# the no-trait baseline. Stored on the team as bot_traits =
+# {"primary": name, "primary_level": 1-5,
+#  "aux": {"supply": 0-5, "full_house": 0-5}} (0 = auxiliary off).
+# Trait parameters (interpolated baseline -> level-5 values):
+#   ramp_exp      — exponent of the reg-saving ramp (lower = saves
+#                   earlier in the season)
 #   research_frac — reg-research target as a fraction of the
 #                   optimum spend ($10M minor / $20M major)
-#   research_share— share of post-adaptation money a bot puts into
-#                   reg research each round once regs are open
-#   current_mult  — multiplier on current-car research spending
-#   supply        — how much the trait pushes relation proposals
-# The baseline (no trait pull) is ramp 1.0 / research 0.6 / share
-# 0.6 / current 1.0. Two traits average their parameters.
-BOT_TRAITS = ("invest", "save", "balanced", "supply")
+#   research_share— share of post-adaptation money put into reg
+#                   research each round once regs are open
+#   spend_frac    — share of spendable money (above the protected
+#                   reg reserve) spent on the current car per round
+#   reserve_mult  — multiplier on the estimated reg bill the bot
+#                   protects (save bots protect MORE than the bill,
+#                   banking a war chest; invest bots protect less)
+#   horizon       — share of the NEXT major reg bill also protected
+#                   while a minor change is next (multi-season
+#                   saving; only save-leaning bots look that far)
+PRIMARY_TRAITS = ("invest", "save", "balanced")
+AUX_TRAITS = ("supply", "full_house")
+BOT_TRAITS = PRIMARY_TRAITS + AUX_TRAITS
 TRAIT_PARAMS = {
-    "invest":   {"ramp_exp": 1.9, "research_frac": 0.35,
-                 "research_share": 0.40, "current_mult": 1.25,
-                 "supply": 0.0},
-    "save":     {"ramp_exp": 0.55, "research_frac": 1.00,
-                 "research_share": 0.85, "current_mult": 0.70,
-                 "supply": 0.0},
-    "balanced": {"ramp_exp": 1.0, "research_frac": 0.65,
-                 "research_share": 0.65, "current_mult": 1.0,
-                 "supply": 0.0},
-    "supply":   {"ramp_exp": 1.0, "research_frac": 0.60,
-                 "research_share": 0.60, "current_mult": 1.0,
-                 "supply": 1.0},
+    "invest":   {"ramp_exp": 2.6, "research_frac": 0.25,
+                 "research_share": 0.30, "spend_frac": 0.95,
+                 "reserve_mult": 0.20, "horizon": 0.0},
+    "save":     {"ramp_exp": 0.35, "research_frac": 1.00,
+                 "research_share": 0.95, "spend_frac": 0.12,
+                 "reserve_mult": 2.20, "horizon": 0.55},
+    "balanced": {"ramp_exp": 0.9, "research_frac": 0.85,
+                 "research_share": 0.75, "spend_frac": 0.50,
+                 "reserve_mult": 1.10, "horizon": 0.12},
 }
 TRAIT_BASELINE = {"ramp_exp": 1.0, "research_frac": 0.60,
-                  "research_share": 0.60, "current_mult": 1.0,
-                  "supply": 0.0}
+                  "research_share": 0.60, "spend_frac": 0.38,
+                  "reserve_mult": 0.80, "horizon": 0.05}
 # Reg-research optimum spends (the reg_change_v2 caps are reached
 # at $10M minor / $20M major).
 REG_RESEARCH_OPTIMUM = {"minor": 10.0, "major": 20.0}
+# Trait level distribution (Matthew approved the shape 2026-12-21:
+# most bots level 2-3, a few 4s, rare 5s).
+TRAIT_LEVEL_WEIGHTS = (15, 30, 30, 17, 8)  # levels 1..5
 
 
-def random_traits(rng):
-    """A fresh trait assignment: 1 trait (60%) or 2 (40%), plus an
-    aggression level 1-5."""
-    traits = [rng.choice(BOT_TRAITS)]
-    if rng.random() < 0.4:
-        second = rng.choice([t for t in BOT_TRAITS if t != traits[0]])
-        traits.append(second)
-    return traits, rng.randint(1, 5)
+def _random_trait_level(rng):
+    return rng.choices((1, 2, 3, 4, 5),
+                       weights=TRAIT_LEVEL_WEIGHTS, k=1)[0]
 
 
-def seeded_traits_for(team_id):
+def random_bot_traits(rng):
+    """A fresh v1.0.0 trait assignment: one Primary trait with its
+    level, plus each Auxiliary trait independently present ~35%
+    of the time with its own level."""
+    return {
+        "primary": rng.choices(PRIMARY_TRAITS,
+                               weights=(35, 30, 35), k=1)[0],
+        "primary_level": _random_trait_level(rng),
+        "aux": {
+            name: (_random_trait_level(rng) if rng.random() < 0.35 else 0)
+            for name in AUX_TRAITS
+        },
+    }
+
+
+def seeded_bot_traits_for(team_id):
     """Deterministic trait assignment from a team id (career build
-    + save migration — stable across reloads, varies per career
-    because team ids are random)."""
+    — stable across reloads, varies per career because team ids
+    are random)."""
     seed = zlib.crc32(str(team_id).encode("utf-8"))
-    return random_traits(random.Random(seed))
+    return random_bot_traits(random.Random(seed))
+
+
+def valid_bot_traits(value):
+    """Normalise a bot_traits value, or None when it is missing /
+    malformed (an unassigned stored team, an old save)."""
+    if not isinstance(value, dict):
+        return None
+    primary = value.get("primary")
+    if primary not in PRIMARY_TRAITS:
+        return None
+    try:
+        level = int(value.get("primary_level") or 3)
+    except (TypeError, ValueError):
+        level = 3
+    aux_in = value.get("aux") or {}
+    aux = {}
+    for name in AUX_TRAITS:
+        try:
+            aux[name] = max(0, min(5, int(aux_in.get(name) or 0)))
+        except (TypeError, ValueError):
+            aux[name] = 0
+    return {"primary": primary,
+            "primary_level": max(1, min(5, level)), "aux": aux}
+
+
+def ensure_bot_traits(team, rng=None):
+    """The team's traits, assigning a fresh set when unassigned
+    (a stored team joining the grid, a migrated save)."""
+    traits = valid_bot_traits(team.get("bot_traits"))
+    if traits is None:
+        traits = random_bot_traits(rng or random)
+        team["bot_traits"] = traits
+    return traits
+
+
+def trait_level(team, name):
+    """Aggression level of one trait on a team (0 = trait absent).
+    Primary traits report their level only when they ARE the
+    team's primary; auxiliary traits report their aux level."""
+    traits = valid_bot_traits(team.get("bot_traits"))
+    if traits is None:
+        return 0
+    if name in PRIMARY_TRAITS:
+        return traits["primary_level"] if traits["primary"] == name else 0
+    return traits["aux"].get(name, 0)
+
+
+def supply_pull(team):
+    """0..1 pull from the Loves-supplying auxiliary trait
+    (level 1 = 0.2 ... level 5 = 1.0, off = 0)."""
+    return trait_level(team, "supply") / 5.0
+
+
+def full_house_targets(team):
+    """(T&R target, Academy target) roster sizes the Full house
+    auxiliary trait aims for. Off keeps the old modest baseline;
+    level 4-5 aims at ~3 T&R + 3-4 Academy (Matthew's example)."""
+    level = trait_level(team, "full_house")
+    return {0: (1, 1), 1: (1, 2), 2: (2, 2), 3: (2, 3),
+            4: (3, 3), 5: (3, 4)}[level]
 
 
 def trait_params(team):
-    """The team's effective trait parameters: its traits' values
-    averaged, then pulled from the baseline by aggression
-    (aggression 1 = baseline, 5 = full trait effect)."""
-    traits = [t for t in (team.get("traits") or []) if t in TRAIT_PARAMS]
-    if not traits:
+    """The team's effective Primary-trait parameters: baseline
+    pulled toward the primary trait's level-5 values by its own
+    aggression level (level 1 = 15% of the way — slightly above
+    baseline; level 5 = the full trait)."""
+    traits = valid_bot_traits(team.get("bot_traits"))
+    if traits is None:
         return dict(TRAIT_BASELINE)
-    agg = max(1, min(5, int(team.get("aggression") or 3)))
-    pull = (agg - 1) / 4.0
-    out = {}
-    for key, base in TRAIT_BASELINE.items():
-        avg = sum(TRAIT_PARAMS[t][key] for t in traits) / len(traits)
-        out[key] = base + (avg - base) * pull
-    return out
+    pull = 0.15 + 0.85 * (traits["primary_level"] - 1) / 4.0
+    full = TRAIT_PARAMS[traits["primary"]]
+    return {key: base + (full[key] - base) * pull
+            for key, base in TRAIT_BASELINE.items()}
 
 
 def _load_real_standings():
@@ -314,7 +396,8 @@ def driver_initials(name):
 # Construction
 # ---------------------------------------------------------------------------
 
-def build_new_career(name, host_nickname, chart_on=True, season_length=12):
+def build_new_career(name, host_nickname, chart_on=True, season_length=12,
+                     career_type="stock", voting_on=True):
     """A fresh 2026 career: 11 teams, 22 F1 drivers, 33 free agents, 22 F2,
     5 queued rookies, 68 pool rookies (all from GRID_2026).
 
@@ -331,6 +414,11 @@ def build_new_career(name, host_nickname, chart_on=True, season_length=12):
         career["season_length"] = max(12, min(24, int(season_length)))
     except (TypeError, ValueError):
         career["season_length"] = 12
+    # v1.0.0 item 4: lobby career setup (type / year / voting).
+    career["career_type"] = career_type if career_type in (
+        "stock", "modified", "custom") else "stock"
+    career["career_year"] = 2026
+    career["voting_on"] = bool(voting_on)
     teams_by_name = {}
     for tdata in GRID_2026["teams"]:
         team = make_team(tdata)
@@ -346,7 +434,7 @@ def build_new_career(name, host_nickname, chart_on=True, season_length=12):
     # only steer bot decisions). Item 4: the 2026 starting
     # relations count as ties begun in 2026.
     for team in career["teams"]:
-        team["traits"], team["aggression"] = seeded_traits_for(team["id"])
+        team["bot_traits"] = seeded_bot_traits_for(team["id"])
         if team.get("sup_stage"):
             team["relation_since_year"] = 2026
     for team, tdata in zip(career["teams"], GRID_2026["teams"]):
@@ -715,6 +803,380 @@ def leave_team(career, player_id):
     return True, f"You left {team['name']} — pick another team."
 
 
+# ---------------------------------------------------------------------------
+# v1.0.0 item 4: lobby career setup — grid editing (Modified) and
+# the clean-slate Custom grid builder. All of this is pre-career
+# only; the server gates it to the host before the career starts.
+# ---------------------------------------------------------------------------
+
+def _driver_contract_signature(d):
+    return (d["name"], round(float(d.get("salary") or 0.0), 2),
+            int(d.get("contract_left") or 0))
+
+
+def stock_grid_signature():
+    """The untouched 2026 Stock grid as a comparable signature:
+    team name -> (main drivers, T&R, Academy, supplier, stage),
+    each driver as (name, salary, contract years). A grid edit
+    flips Stock -> Modified only when the saved grid's signature
+    differs from this."""
+    sig = {}
+    for tdata in GRID_2026["teams"]:
+        sig[tdata["name"]] = [
+            tuple(sorted(_driver_contract_signature(
+                {"name": tdata[key]["name"],
+                 "salary": tdata[key]["salary"],
+                 "contract_left": tdata[key].get("contract", 2)})
+                for key in ("d1", "d2"))),
+            (), (),
+            tdata.get("supplier"), int(tdata.get("sup_stage") or 0),
+        ]
+    for entry in TR_2026:
+        if entry["team"] in sig:
+            sig[entry["team"]][1] = tuple(sorted(
+                sig[entry["team"]][1] + (_driver_contract_signature(
+                    {"name": entry["name"], "salary": entry["salary"],
+                     "contract_left": 2}),)))
+    for entry in ACADEMY_2026:
+        if entry["team"] in sig:
+            sig[entry["team"]][2] = tuple(sorted(
+                sig[entry["team"]][2] + ((entry["name"],
+                                          round(float(entry["salary"]), 2),
+                                          0),)))
+    return {name: tuple(parts) for name, parts in sig.items()}
+
+
+def career_grid_signature(career):
+    """The career's current grid in stock_grid_signature() shape."""
+    sig = {}
+    for team in career["teams"]:
+        mains = []
+        for slot in ("driver1_id", "driver2_id"):
+            d = get_driver(career, team.get(slot)) if team.get(slot) else None
+            if d:
+                mains.append(_driver_contract_signature(d))
+        tr = [_driver_contract_signature(d)
+              for d in team_tr_drivers(career, team)]
+        academy = [(d["name"], round(float(d.get("salary") or 0.0), 2), 0)
+                   for d in team_academy_drivers(career, team)]
+        sig[team["name"]] = (tuple(sorted(mains)), tuple(sorted(tr)),
+                             tuple(sorted(academy)),
+                             team.get("supplier_name"),
+                             int(team.get("sup_stage") or 0))
+    return sig
+
+
+def _validate_lineup_plan(career, plan, require_contracts_for):
+    """Validate a full-grid lineup plan {team_id: {seat1, seat2,
+    tr, academy, contracts}}: exactly 2 main drivers per team, no
+    driver in two places, every driver real and available
+    pre-career, added main/T&R drivers carry a contract length.
+    require_contracts_for is a set of (team_id, driver_id) pairs
+    that must have a contracts entry. Returns (ok, message)."""
+    seen = {}
+    for team_id, lineup in plan.items():
+        mains = [lineup.get("seat1"), lineup.get("seat2")]
+        if not all(mains):
+            team = get_team(career, team_id)
+            return False, (f"{team['name'] if team else 'A team'} needs "
+                           "exactly 2 main drivers.")
+        if mains[0] == mains[1]:
+            return False, "A team's two main drivers must be different."
+        contracts = lineup.get("contracts") or {}
+        for role, ids in (("seat", mains), ("tr", lineup.get("tr") or []),
+                          ("academy", lineup.get("academy") or [])):
+            for did in ids:
+                d = get_driver(career, did)
+                if not d:
+                    return False, "One of the picked drivers does not exist."
+                if d.get("status") in ("retired", "queued", "pool"):
+                    return False, f"{d['name']} is not available for the grid."
+                if did in seen:
+                    return False, (f"{d['name']} is picked twice — a "
+                                   "driver can only hold one slot.")
+                seen[did] = (team_id, role)
+                if role == "academy" and d["age"] > ACADEMY_MAX_JOIN_AGE \
+                        and d.get("academy_team_id") != team_id:
+                    return False, (f"{d['name']} is too old for the "
+                                   f"Academy (joining age limit "
+                                   f"{ACADEMY_MAX_JOIN_AGE}).")
+                if role in ("seat", "tr") \
+                        and (team_id, did) in require_contracts_for:
+                    entry = contracts.get(did) or {}
+                    years = entry.get("contract_left")
+                    if years is None:
+                        return False, (f"Set a contract length for "
+                                       f"{d['name']} before saving.")
+                    try:
+                        years = int(years)
+                    except (TypeError, ValueError):
+                        return False, (f"Contract length for {d['name']} "
+                                       "must be 1-4 years.")
+                    if not 1 <= years <= 4:
+                        return False, (f"Contract length for {d['name']} "
+                                       "must be 1-4 years.")
+    return True, ""
+
+
+def _apply_lineup_plan(career, plan):
+    """Apply a validated full-grid lineup plan: every driver
+    currently holding a slot on a planned team is first released
+    to the pool, then the plan's drivers are attached with their
+    contract lengths / salaries. Pre-career only (no points yet),
+    so release is a clean detach."""
+    planned_ids = set(plan)
+    # Preserve existing contracts/salaries for drivers who stay —
+    # the editor only sends entries it changed, and a no-change
+    # save must not reset contracts (Stock must stay Stock).
+    preserved = {d["id"]: (d.get("contract_left"), d.get("salary"))
+                 for d in career["drivers"]}
+    for d in career["drivers"]:
+        if d.get("team_id") in planned_ids \
+                or d.get("academy_team_id") in planned_ids:
+            d["status"] = "f2" if d.get("f2_tr") else "free"
+            d["f2_tr"] = False
+            d["team_id"] = None
+            d["academy_team_id"] = None
+            d["contract_left"] = 0
+    for team_id, lineup in plan.items():
+        team = get_team(career, team_id)
+        team["driver1_id"] = None
+        team["driver2_id"] = None
+        contracts = lineup.get("contracts") or {}
+        slots = [(lineup.get("seat1"), ("seat", 1)),
+                 (lineup.get("seat2"), ("seat", 2))]
+        slots += [(did, ("tr", None)) for did in lineup.get("tr") or []]
+        slots += [(did, ("academy", None))
+                  for did in lineup.get("academy") or []]
+        for did, slot in slots:
+            d = get_driver(career, did)
+            entry = contracts.get(did) or {}
+            if entry.get("salary") is not None:
+                try:
+                    d["salary"] = max(0.0, float(entry["salary"]))
+                    d["mv"] = d["salary"]
+                except (TypeError, ValueError):
+                    pass
+            _attach_driver(career, d, team, slot)
+            if slot[0] in ("seat", "tr"):
+                years = entry.get("contract_left")
+                if years is not None:
+                    d["contract_left"] = max(1, min(4, int(years)))
+                elif preserved.get(did, (None, None))[0]:
+                    d["contract_left"] = preserved[did][0]
+                elif not d.get("contract_left"):
+                    d["contract_left"] = 2
+            if slot[0] == "academy":
+                d["contract_left"] = 0
+            rel_team = team["id"]
+            d.setdefault("happiness_by_team", {})[rel_team] = 3.0
+            d.setdefault("loyalty_by_team", {})[rel_team] = 3.0
+
+
+def apply_grid_edit(career, edits):
+    """v1.0.0 item 4: save a host grid edit (Modified editing, also
+    available from Stock). edits is the FULL grid: one entry per
+    team {team_id, seat1, seat2, tr, academy, contracts}. Added
+    main/T&R drivers must carry a contract length. The career
+    type flips Stock <-> Modified by whether the saved grid
+    actually differs from the Stock signature."""
+    if not isinstance(edits, list) or not edits:
+        return False, "No grid edit to save."
+    plan = {}
+    require = set()
+    for entry in edits:
+        if not isinstance(entry, dict):
+            return False, "Malformed grid edit."
+        team = get_team(career, entry.get("team_id"))
+        if not team:
+            return False, "One of the edited teams is not on the grid."
+        if team["id"] in plan:
+            return False, f"{team['name']} is edited twice."
+        before = {d["id"] for d in team_drivers(career, team)}
+        before |= {d["id"] for d in team_tr_drivers(career, team)}
+        before |= {d["id"] for d in team_academy_drivers(career, team)}
+        plan[team["id"]] = {
+            "seat1": entry.get("seat1"), "seat2": entry.get("seat2"),
+            "tr": list(entry.get("tr") or []),
+            "academy": list(entry.get("academy") or []),
+            "contracts": entry.get("contracts") or {},
+        }
+        for did in [entry.get("seat1"), entry.get("seat2")] \
+                + list(entry.get("tr") or []):
+            if did and did not in before:
+                require.add((team["id"], did))
+    if set(plan) != {t["id"] for t in career["teams"]}:
+        return False, "A grid edit must cover every team on the grid."
+    ok, why = _validate_lineup_plan(career, plan, require)
+    if not ok:
+        return False, why
+    _apply_lineup_plan(career, plan)
+    if career.get("career_type") in ("stock", "modified"):
+        career["career_type"] = "stock" \
+            if career_grid_signature(career) == stock_grid_signature() \
+            else "modified"
+    return True, (f"Grid saved ✓ — career type: "
+                  f"{career.get('career_type', 'stock').title()}")
+
+
+def build_custom_career(name, host_nickname, chart_on=True,
+                        season_length=16, voting_on=True):
+    """v1.0.0 item 4: a clean-slate Custom career — the full 2026
+    driver pool with nobody assigned, and every real team (the 11
+    grid teams + the stored pool) available to build the grid
+    from. The host adds teams with apply_custom_grid."""
+    career = build_new_career(name, host_nickname, chart_on,
+                              season_length=season_length,
+                              career_type="custom", voting_on=voting_on)
+    for team in career["teams"]:
+        team["perf"] = 150.0
+        team["money"] = CUSTOM_TEAM_MONEY
+        team["driver1_id"] = None
+        team["driver2_id"] = None
+        team["supplier_id"] = None
+        team["supplier_name"] = None
+        team["sup_stage"] = 0
+        team["relation_years"] = 0
+        career["stored_teams"].append(team)
+    career["teams"] = []
+    career["prev_team_order"] = []
+    for d in career["drivers"]:
+        if d.get("status") in ("f1", "tr"):
+            d["status"] = "free"
+            d["contract_left"] = 0
+        d["team_id"] = None
+        d["academy_team_id"] = None
+        d["f2_tr"] = False
+    return career
+
+
+def apply_custom_grid(career, teams_payload):
+    """v1.0.0 item 4: save the host-built Custom grid. Each entry:
+    {name, colour, perf, rel, money, seat1, seat2, tr, academy,
+    contracts, supplier_name, sup_stage}. Real team names reuse
+    their stored identity (titles, reputation, traits); new names
+    become custom teams. Relations reuse the existing rules: no
+    supply chains (a supplier is independent), one junior team
+    per parent. Starting money defaults to $6M (the standard
+    joining figure) unless the host sets it."""
+    if not isinstance(teams_payload, list):
+        return False, "No custom grid to save."
+    if not GRID_MIN_TEAMS <= len(teams_payload) <= GRID_MAX_TEAMS:
+        return False, (f"A custom grid needs {GRID_MIN_TEAMS}-"
+                       f"{GRID_MAX_TEAMS} teams "
+                       f"(you have {len(teams_payload)}).")
+    names = []
+    for entry in teams_payload:
+        if not isinstance(entry, dict):
+            return False, "Malformed custom grid."
+        name = str(entry.get("name") or "").strip()
+        if not name:
+            return False, "Every team needs a name."
+        if name.lower() in [n.lower() for n in names]:
+            return False, f"Two teams called {name}."
+        names.append(name)
+    # Relations legality.
+    junior_count = {}
+    by_name = {str(e.get("name")).strip(): e for e in teams_payload}
+    for entry in teams_payload:
+        supplier_name = entry.get("supplier_name") or None
+        stage = int(entry.get("sup_stage") or 0)
+        if stage not in (0, 1, 2):
+            return False, "Relation must be independent, customer, or junior."
+        if stage == 0:
+            continue
+        if not supplier_name or supplier_name not in by_name:
+            return False, (f"{entry['name']}'s supplier must be a team "
+                           "on the custom grid.")
+        if supplier_name == entry["name"]:
+            return False, f"{entry['name']} cannot supply itself."
+        if int(by_name[supplier_name].get("sup_stage") or 0) != 0:
+            return False, ("No supply chains — a supplier team must "
+                           "itself be independent.")
+        if stage == 2:
+            junior_count[supplier_name] = \
+                junior_count.get(supplier_name, 0) + 1
+            if junior_count[supplier_name] > 1:
+                return False, (f"{supplier_name} can only have one "
+                               "junior team.")
+    # Resolve / create team identities.
+    pool = {t["name"].lower(): t
+            for t in career["teams"] + (career.get("stored_teams") or [])}
+    teams = []
+    plan = {}
+    require = set()
+    for entry in teams_payload:
+        name = str(entry["name"]).strip()
+        team = pool.get(name.lower())
+        if team is None:
+            team = make_team({
+                "name": name, "colour": entry.get("colour") or "#888888",
+                "money": CUSTOM_TEAM_MONEY, "c_wins": 0,
+                "perf": 150.0, "rel": CUSTOM_TEAM_REL,
+                "supplier": None, "sup_stage": 0})
+            team["is_custom"] = True
+            team["bot_traits"] = seeded_bot_traits_for(team["id"])
+        colour = str(entry.get("colour") or team["colour"])
+        if not (len(colour) == 7 and colour.startswith("#")):
+            return False, f"{name}'s colour must be a hex colour."
+        team["colour"] = colour
+        try:
+            team["perf"] = max(0.0, min(PERF_MAX, float(entry.get("perf"))))
+        except (TypeError, ValueError):
+            return False, f"Set {name}'s car performance (0-{int(PERF_MAX)})."
+        try:
+            team["rel"] = max(0.5, min(1.0, float(entry.get("rel"))))
+        except (TypeError, ValueError):
+            return False, f"Set {name}'s reliability (0.50-1.00)."
+        try:
+            team["money"] = float(entry.get("money")
+                                  if entry.get("money") is not None
+                                  else CUSTOM_TEAM_MONEY)
+        except (TypeError, ValueError):
+            return False, f"{name}'s starting money must be a number."
+        team["is_ai"] = True
+        team["owner_player_id"] = None
+        team["points"] = 0
+        team["points_kept"] = 0
+        teams.append(team)
+        plan[team["id"]] = {
+            "seat1": entry.get("seat1"), "seat2": entry.get("seat2"),
+            "tr": list(entry.get("tr") or []),
+            "academy": list(entry.get("academy") or []),
+            "contracts": entry.get("contracts") or {},
+        }
+        for did in [entry.get("seat1"), entry.get("seat2")] \
+                + list(entry.get("tr") or []):
+            if did:
+                require.add((team["id"], did))
+    # Validate lineups against a scratch grid view: get_team reads
+    # career["teams"], so swap the grid in before validating and
+    # restore it if validation fails.
+    old_teams = career["teams"]
+    career["teams"] = teams
+    ok, why = _validate_lineup_plan(career, plan, require)
+    if not ok:
+        career["teams"] = old_teams
+        return False, why
+    # Relations + apply.
+    name_to_team = {t["name"]: t for t in teams}
+    for entry, team in zip(teams_payload, teams):
+        stage = int(entry.get("sup_stage") or 0)
+        supplier = name_to_team.get(entry.get("supplier_name") or "")
+        team["sup_stage"] = stage
+        team["supplier_id"] = supplier["id"] if supplier and stage else None
+        team["supplier_name"] = supplier["name"] if supplier and stage else None
+        team["relation_years"] = RELATION_START_YEARS if stage else 0
+    _apply_lineup_plan(career, plan)
+    used = {t["id"] for t in teams}
+    career["stored_teams"] = [
+        t for t in old_teams + (career.get("stored_teams") or [])
+        if t["id"] not in used]
+    career["prev_team_order"] = [t["id"] for t in teams]
+    career["career_type"] = "custom"
+    return True, f"Custom grid saved ✓ — {len(teams)} teams"
+
+
 def create_custom_team(career, player_id, name, colour, d1_id, d2_id):
     """From Main.py create_custom_team(): pick 2 drivers from the free/F2
     pool (1-year contracts), perf = (max + 5*min) / 6, money $6M. The team is
@@ -749,7 +1211,7 @@ def create_custom_team(career, player_id, name, colour, d1_id, d2_id):
     team["owner_player_id"] = player_id
     # v0.9.5 item 3: every team record carries traits (inert while
     # human-run; they steer the team if it ever becomes a bot).
-    team["traits"], team["aggression"] = seeded_traits_for(team["id"])
+    team["bot_traits"] = seeded_bot_traits_for(team["id"])
     career["teams"].append(team)
     for d, slot in zip(picked, ("driver1_id", "driver2_id")):
         d["status"] = "f1"
@@ -809,7 +1271,7 @@ def bot_join_perf(career, rng=None):
     hi = sum(perfs) / len(perfs)
     if hi <= lo:
         return round(lo, 2)
-    return round(min(400.0, max(0.0, rng.uniform(lo, hi))), 2)
+    return round(min(PERF_MAX, max(0.0, rng.uniform(lo, hi))), 2)
 
 
 def team_joins_grid(career, stored, is_ai, owner_player_id, rng=None):
@@ -859,8 +1321,8 @@ def team_joins_grid(career, stored, is_ai, owner_player_id, rng=None):
     stored["reg_pending"] = False
     # v0.9.5 item 3: a returning team keeps its last traits; a
     # first-time joiner (no traits yet) gets a randomised set.
-    if not stored.get("traits"):
-        stored["traits"], stored["aggression"] = random_traits(rng)
+    if valid_bot_traits(stored.get("bot_traits")) is None:
+        stored["bot_traits"] = random_bot_traits(rng)
     # v0.9.5 item 4: a joining team has no relation history.
     stored["relation_donations_count"] = 0
     stored["relation_donations_total"] = 0.0
@@ -1480,9 +1942,11 @@ def do_research(career, team_id, priority, amount):
     if priority == "perf":
         team["perf_res"] += amount * mult
         team["reli_res"] -= amount / 3.0
+        team["perf_res_gross"] = float(team.get("perf_res_gross") or 0.0) + amount
     else:
         team["perf_res"] -= amount / 5.0
         team["reli_res"] += amount * mult
+        team["reli_res_gross"] = float(team.get("reli_res_gross") or 0.0) + amount
     team["money"] -= amount
     label = "Performance" if priority == "perf" else "Reliability"
     pool = team["perf_res"] if priority == "perf" else team["reli_res"]
@@ -1514,13 +1978,15 @@ def do_develop(career, team_id, chart_on=True):
     dev_factor = team_dev_factor(career, team)
     perf_gain = add_perf_gain(team["perf"], team["perf_res"]) * dev_factor
     rel_gain = add_rel_gain(team["reli_res"])
-    team["perf"] += perf_gain
+    team["perf"] = min(PERF_MAX, team["perf"] + perf_gain)
     team["rel"] += rel_gain
     # v0.6.1: the reliability cap is 1.0 (was 0.99), so a team that
     # fully invests in reliability CAN reach "all good" — 0% DNF chance.
     team["rel"] = max(0.5, min(1.0, team["rel"]))
     team["perf_res"] = 0.0
     team["reli_res"] = 0.0
+    team["perf_res_gross"] = 0.0
+    team["reli_res_gross"] = 0.0
     team["money"] -= 1.0
     if chart_on:
         return True, (f"Parts developed ✓ — Perf {team['perf']:.1f} (+{perf_gain:.1f}), "
@@ -1648,7 +2114,7 @@ def reg_view(career, team):
 
 def do_reg_adapt(career, team_id, points=None):
     """v0.4 (feature 7): spend money to adapt unadapted car parts to
-    next season's regulations — $0.30M per point of car perf.
+    next season's regulations — $0.50M per point of car perf (v1.0.0).
     points=None adapts everything still unadapted; otherwise adapt
     up to that many points. Only while reg research is open."""
     team = get_team(career, team_id)
@@ -1974,6 +2440,8 @@ def sign_driver(career, team_id, driver_id, seat, contract_years=2):
         return False, "That driver already races for your team."
     slot = "driver1_id" if seat == 1 else "driver2_id"
     current = get_driver(career, team[slot]) if team[slot] else None
+    if current is not None and junior_lock_active(career, current):
+        return False, _junior_lock_refusal(career, team, current)
     quote = sign_cost(career, team_id, driver_id, ("seat", seat))
     if quote is None:
         return False, "That signing is not possible."
@@ -2764,14 +3232,20 @@ def add_media_entry(career, text, kind="rumour"):
         del entries[:len(entries) - 40]
 
 
+TEAM_NOTICES_KEPT = 5  # v1.0.0 item 5: latest 5 notices per team
+
+
 def add_team_notice(career, team_id, text):
     """v0.8.0: a notice for one team's Drivers tab (the losing team
-    after a poach). Kept to the newest 40 across all teams."""
+    after a poach). v1.0.0 item 5: only the latest 5 notices per
+    team are kept, like driver messages."""
     notes = career.setdefault("team_notices", [])
     notes.append({"team_id": team_id, "text": text,
                   "year": career.get("year"), "round": career.get("round")})
-    if len(notes) > 40:
-        del notes[:len(notes) - 40]
+    mine = [n for n in notes if n.get("team_id") == team_id]
+    if len(mine) > TEAM_NOTICES_KEPT:
+        drop = mine[:len(mine) - TEAM_NOTICES_KEPT]
+        career["team_notices"] = [n for n in notes if n not in drop]
 
 
 def _constructors_positions_by_round(career):
@@ -3896,13 +4370,13 @@ def bot_counter_edit(career, proposal, rng):
         elif kind == "renew" and "junior" in legal:
             # A supply-minded supplier with no junior yet may ask
             # for the upgrade instead of a plain extension.
-            pull = trait_params(supplier)["supply"]
+            pull = supply_pull(supplier)
             if pull >= 0.5 and rng.random() < 0.3:
                 return legal_edit("junior", years)
         elif kind == "customer":
             if marginal and threat and years > 1 and rng.random() < 0.3:
                 return legal_edit("customer", 1)
-            pull = trait_params(supplier)["supply"]
+            pull = supply_pull(supplier)
             if marginal and pull >= 0.5 and years < 4 and rng.random() < 0.25:
                 return legal_edit("customer", 4)
     return None
@@ -4250,9 +4724,9 @@ def _bot_proposal_accept_p(career, proposal):
         if _is_threat(career, supplier, customer):
             p *= 0.35
         p *= proposal_rep_factor(team_rep_of(customer))
-        supply_pull = trait_params(supplier)["supply"]
-        if supply_pull > 0:
-            p = min(0.95, p * (1.0 + 0.25 * supply_pull))
+        pull = supply_pull(supplier)
+        if pull > 0:
+            p = min(0.97, p * (1.0 + 0.6 * pull))
         if poor(customer):
             p = min(0.95, p * 1.25)
         return p
@@ -4426,7 +4900,7 @@ def bot_winter_relations(career, team, rng=None):
                     and relation_quality(career, customer) >= 0.5:
                 keep = True
             if not keep and team["id"] == supplier["id"] \
-                    and trait_params(team)["supply"] > 0:
+                    and supply_pull(team) > 0:
                 keep = True
             if keep:
                 other = supplier if team["id"] == customer["id"] else customer
@@ -4445,8 +4919,8 @@ def bot_winter_relations(career, team, rng=None):
     # offers supply to an independent team (the weakest by
     # standings), with a chance scaled by aggression. Saturation
     # still applies on the receiving side.
-    supply_pull = trait_params(team)["supply"]
-    if supply_pull > 0 and team.get("sup_stage", 0) == 0 \
+    pull = supply_pull(team)
+    if pull > 0 and team.get("sup_stage", 0) == 0 \
             and not team.get("supplier_id") \
             and len(supplied_teams(career, team)) < 4:
         candidates = [t for t in career["teams"]
@@ -4454,7 +4928,7 @@ def bot_winter_relations(career, team, rng=None):
                       and t.get("sup_stage", 0) == 0
                       and not supplied_teams(career, t)
                       and relation_cooldown_left(career, team["id"], t["id"]) <= 0]
-        if candidates and rng.random() < 0.35 + 0.6 * supply_pull:
+        if candidates and rng.random() < 0.25 + 0.7 * pull:
             target = max(candidates,
                          key=lambda t: (constructor_pos(career, t["id"]),
                                         t["name"]))
@@ -4609,6 +5083,8 @@ def release_driver(career, team_id, driver_id):
     if d.get("ill_until_round"):
         return False, (f"{d['name']} is {d.get('ill_label') or 'ill'} and "
                        f"cannot be released while they recover.")
+    if junior_lock_active(career, d):
+        return False, _junior_lock_refusal(career, team, d)
     fee = break_fee_for_driver(career, d)
     if fee > team["money"]:
         return False, f"Need ${fee:.2f}M to release {d['name']}."
@@ -4663,6 +5139,12 @@ def swap_main_tr(career, team_id, seat, tr_driver_id):
     # main driver is themselves standing in for an ill driver
     # (same rule as promote_tr_to_main, v0.7.3).
     is_ill_standin = bool(main.get("ill_sub_for"))
+    if not is_ill_standin:
+        for drv in (main, tr):
+            if junior_lock_active(career, drv):
+                return False, _junior_lock_refusal(career, team, drv)
+    if not is_ill_standin and junior_lock_active(career, tr):
+        return False, _junior_lock_refusal(career, team, tr)
     if tr.get("f2_tr") and career.get("phase") != "winter_break" \
             and not is_ill_standin:
         return False, (f"{tr['name']} is still racing in F2 — they can "
@@ -5057,12 +5539,15 @@ def force_junior_lineup(career, parent_team_id, driver_id, target,
     - INTO: the driver (a free agent, an F2 driver, or one of the
       parent's own main/T&R drivers) moves into the junior team's
       seat/T&R slot. An occupant of that slot is released to free
-      agents — no break fee, the bribe is the price of the forced
-      move. An F2 driver can only take a MAIN seat in the winter
-      break (same rule as promotions); T&R is fine mid-season.
+      agents — v1.0.0 (Matthew 2026-12-21): that displaced driver
+      is a forced drop, so the PARENT pays their normal contract
+      break cost on top of the $0.5M force fee. An F2 driver can
+      only take a MAIN seat in the winter break (same rule as
+      promotions); T&R is fine mid-season.
     - OUT (release): a driver currently on the junior team is
-      released to free agents. The $0.5M bribe is still paid to the
-      junior team (the price of overriding its autonomy).
+      released to free agents. The parent pays the driver's normal
+      contract break cost plus the $0.5M force fee to the junior
+      team.
     A driver already on the junior team cannot be "forced in" to
     another junior slot (that is the junior team's own reshuffle) —
     pick Release to force them out. The driver is forced: no
@@ -5126,16 +5611,32 @@ def force_junior_lineup(career, parent_team_id, driver_id, target,
             return False, (f"{d['name']} is still racing in F2 — they can "
                            f"only join {junior['name']} as Test & Reserve "
                            "until the F2 season ends.")
-    # The bribe — the parent must afford it.
-    if float(parent.get("money") or 0.0) < JUNIOR_FORCE_BRIBE:
-        return False, (f"Forcing a lineup costs ${JUNIOR_FORCE_BRIBE:.2f}M — "
-                       f"{parent['name']} only has "
+    # The bill: $0.5M force fee to the junior team, plus the
+    # contract break cost (paid by the parent) of any driver fully
+    # dropped to free agency — the release target, or the seat
+    # occupant displaced by a forced-in driver.
+    dropped = None
+    if kind == "release":
+        dropped = d
+    elif kind == "seat":
+        slot_key = "driver1_id" if seat == 1 else "driver2_id"
+        if junior[slot_key]:
+            dropped = get_driver(career, junior[slot_key])
+    break_fee = break_fee_for_driver(career, dropped) if dropped else 0.0
+    total_bill = round(JUNIOR_FORCE_BRIBE + break_fee, 2)
+    if float(parent.get("money") or 0.0) < total_bill:
+        return False, (f"This forced move costs ${total_bill:.2f}M "
+                       f"(${JUNIOR_FORCE_BRIBE:.2f}M force fee"
+                       + (f" + ${break_fee:.2f}M contract break cost "
+                          f"for {dropped['name']}" if dropped else "")
+                       + f") — {parent['name']} only has "
                        f"${float(parent.get('money') or 0.0):.2f}M.")
-    parent["money"] = round(float(parent["money"]) - JUNIOR_FORCE_BRIBE, 2)
+    parent["money"] = round(float(parent["money"]) - total_bill, 2)
     junior["money"] = round(float(junior["money"]) + JUNIOR_FORCE_BRIBE, 2)
 
     def _force_out(driver, team, slot):
-        """Release a driver to free agents (no break fee — the bribe
+        """Release a driver to free agents (the parent has already
+        paid the break cost + force fee above — the bribe
         is the price). A T&R driver still racing in F2 goes back to
         plain F2; everyone else becomes a free agent."""
         _release_driver(career, driver, team)
@@ -5160,12 +5661,11 @@ def force_junior_lineup(career, parent_team_id, driver_id, target,
             f"{parent['name']} have forced {d['name']} out of "
             f"{junior['name']} — the driver is a free agent.",
             "transfer")
-        (career.setdefault("team_notices", []).append({
-            "team_id": junior["id"],
-            "text": (f"{parent['name']} forced {d['name']} out of your "
-                     "lineup (released to free agents). "
-                     f"${JUNIOR_FORCE_BRIBE:.2f}M bribe received."),
-            "year": career.get("year"), "round": career.get("round")}))
+        add_team_notice(
+            career, junior["id"],
+            f"{parent['name']} forced {d['name']} out of your "
+            "lineup (released to free agents). "
+            f"${JUNIOR_FORCE_BRIBE:.2f}M bribe received.")
         return True, (f"{d['name']} was forced out of {junior['name']} "
                       f"(released to free agents) ✓ — "
                       f"${JUNIOR_FORCE_BRIBE:.2f}M bribe paid to "
@@ -5198,16 +5698,288 @@ def force_junior_lineup(career, parent_team_id, driver_id, target,
         f"{junior['name']} ({target_label}) — the junior team had no "
         "say in it.",
         "transfer")
-    (career.setdefault("team_notices", []).append({
-        "team_id": junior["id"],
-        "text": (f"{parent['name']} forced {d['name']} into your lineup "
-                 f"({target_label}). "
-                 f"${JUNIOR_FORCE_BRIBE:.2f}M bribe received — you pay "
-                 "their salary from now on."),
-        "year": career.get("year"), "round": career.get("round")}))
+    add_team_notice(
+        career, junior["id"],
+        f"{parent['name']} forced {d['name']} into your lineup "
+        f"({target_label}). "
+        f"${JUNIOR_FORCE_BRIBE:.2f}M bribe received — you pay "
+        "their salary from now on.")
     return True, (f"{d['name']} was forced into {junior['name']} "
                   f"({target_label}) ✓ — ${JUNIOR_FORCE_BRIBE:.2f}M bribe "
                   f"paid to {junior['name']}.")
+
+
+def _slot_of_any(career, team, d):
+    """_driver_slot plus the f2_tr T&R recognition force_junior_lineup
+    needed (an F2 driver holding a T&R contract has status "f2")."""
+    slot = _driver_slot(career, team, d)
+    if slot is None and d.get("f2_tr") and d.get("team_id") == team["id"]:
+        slot = ("tr", None)
+    return slot
+
+
+def _release_to_free(career, driver, team):
+    """Release a driver to free agency (no break fee): an F2 driver
+    holding a T&R contract goes back to plain F2, everyone else
+    becomes a free agent. Shared by the junior-lineup moves."""
+    _release_driver(career, driver, team)
+    if team.get("driver1_id") == driver["id"]:
+        team["driver1_id"] = None
+    if team.get("driver2_id") == driver["id"]:
+        team["driver2_id"] = None
+    if driver.get("f2_tr"):
+        driver["status"] = "f2"
+        driver["f2_tr"] = False
+    else:
+        driver["status"] = "free"
+    driver["team_id"] = None
+    driver["academy_team_id"] = None
+
+
+def junior_lock_active(career, driver):
+    """v1.0.0 (Matthew 2026-12-21, provisional): a forced swap
+    scoped within the junior team locks both drivers, and a
+    driver demoted from the parent into the junior team is locked
+    the same way, for the rest
+    of the season — the junior team cannot drop or swap out a
+    locked driver; only the parent can make changes relating to
+    them. The lock is the season year on the driver, cleared at
+    season rollover (end_of_season), so the winter break into the
+    next season is unlocked. Illness stand-in substitution is not
+    a lineup decision and is never blocked by the lock."""
+    return bool(driver) and driver.get("junior_lock_year") is not None \
+        and driver.get("junior_lock_year") == career.get("year")
+
+
+def _junior_lock_refusal(career, team, driver):
+    parent = None
+    if team.get("supplier_id") and team.get("sup_stage") == 2:
+        parent = get_team(career, team["supplier_id"])
+    return (f"{driver['name']} is locked into {team['name']}'s lineup "
+            f"for the rest of the season by "
+            f"{parent['name'] if parent else 'the parent team'}'s "
+            f"forced swap — only the parent team can change "
+            f"{driver['name']}'s role this season.")
+
+
+def junior_lineup_action(career, parent_team_id, driver_id, target_team,
+                         target_kind, target_seat=None, mode="replace"):
+    """v1.0.0 item 1: the parent manages its junior team's lineup
+    like its own, plus cross-team moves. One forced action, always
+    costing the $0.5M junior-forcing bribe paid TO the junior team
+    (the junior team — human or bot — is never asked and cannot
+    refuse). The moved driver keeps their contract years left and
+    salary; the team holding them pays that salary in full (main
+    seats and T&R alike — only Academy contracts are part-paid).
+
+    Matthew (2026-12-21): fully DROPPING a driver by force —
+    target_kind "release", or a "replace" that sends the displaced
+    main driver to free agency — costs the normal contract break
+    cost (break_fee_for_driver) paid by the PARENT team, on top of
+    the $0.5M force-action fee. Swapping / promoting / demoting
+    (nobody leaves a team) costs the $0.5M fee only. Dropping an
+    Academy junior has no contract to break, so fee only.
+
+    target_team is "junior" or "parent"; target_kind is "seat"
+    (target_seat 1|2), "tr", "academy" or "release" (junior driver
+    dropped to free agency). mode is:
+    - "swap": the target seat's occupant takes the moved driver's
+      old slot (promote junior T&R -> junior main swapping the main
+      driver down to T&R; cross-team swaps either way);
+    - "replace": the occupant is released to free agency;
+    - "add": T&R / Academy targets (no occupant to displace).
+    The driver may come from the junior team (any role), the parent
+    team (any role — demotions and cross-swaps), or, into the
+    junior team only, free agency / F2. Academy targets only take
+    unsigned young drivers (free / F2 / academy juniors), like the
+    normal academy rule. An F2 driver takes a main seat only in
+    the winter break, as everywhere else."""
+    parent = get_team(career, parent_team_id)
+    if not parent:
+        return False, "No such team."
+    junior = junior_team_of(career, parent)
+    if junior is None:
+        return False, ("You don't supply a junior team — junior "
+                       "lineup management is for your junior team.")
+    if career.get("phase") not in ("round", "winter_break"):
+        return False, "You can only manage the junior lineup between races."
+    d = get_driver(career, driver_id)
+    if not d:
+        return False, "No such driver."
+    if d.get("ill_until_round"):
+        return False, (f"{d['name']} is {d.get('ill_label') or 'ill'} and "
+                       f"cannot be moved while they recover.")
+    if target_team not in ("junior", "parent"):
+        return False, "Pick the junior team or your own team."
+    if target_kind not in ("seat", "tr", "academy", "release"):
+        return False, "Pick a main seat, T&R, Academy, or Release."
+    if target_kind == "seat" and target_seat not in (1, 2):
+        return False, "Seat must be 1 or 2."
+    if mode not in ("swap", "replace", "add"):
+        return False, "Pick swap, replace, or add."
+    target = junior if target_team == "junior" else parent
+    junior_slot = _slot_of_any(career, junior, d)
+    parent_slot = _slot_of_any(career, parent, d)
+    if junior_slot is not None:
+        source, source_slot = junior, junior_slot
+    elif parent_slot is not None:
+        source, source_slot = parent, parent_slot
+    else:
+        source, source_slot = None, None
+    external = source is None and d.get("status") in ("free", "f2") \
+        and not d.get("team_id") \
+        and d.get("academy_team_id") in (None, junior["id"], parent["id"])
+    if target_kind == "release":
+        if junior_slot is None:
+            return False, (f"{d['name']} is not on {junior['name']} — "
+                           "only a junior-team driver can be dropped.")
+    else:
+        if source is None and not external:
+            return False, (f"{d['name']} is not available — pick a "
+                           f"{junior['name']} driver, one of your own "
+                           "drivers, or a free agent / F2 driver.")
+        if external and target_team == "parent":
+            return False, ("Sign free agents to your own team in the "
+                           "Driver Market — forced moves into your "
+                           "team are for junior-team drivers.")
+        if source is target and target_kind != "seat" \
+                and source_slot[0] == target_kind:
+            return False, f"{d['name']} is already in that role at {target['name']}."
+        if source is target and target_kind == "seat" \
+                and source_slot == ("seat", target_seat):
+            return False, f"{d['name']} already holds Seat {target_seat}."
+        if target_kind == "academy":
+            if source_slot is not None and source_slot[0] in ("seat", "tr"):
+                return False, ("A contracted main / T&R driver cannot "
+                               "be moved into the Academy — the Academy "
+                               "is for unsigned young drivers.")
+            if d["age"] > ACADEMY_MAX_JOIN_AGE:
+                return False, (f"{d['name']} is too old for the Academy "
+                               f"(joining age limit {ACADEMY_MAX_JOIN_AGE}).")
+        # F2 main-seat rule, both directions of a swap.
+        if target_kind == "seat" and (d.get("status") == "f2"
+                                      or d.get("f2_tr")) \
+                and career.get("phase") != "winter_break":
+            return False, (f"{d['name']} is still racing in F2 — they "
+                           f"can only join {target['name']} as Test & "
+                           "Reserve until the F2 season ends.")
+    occupant = None
+    if target_kind == "seat":
+        slot_key = "driver1_id" if target_seat == 1 else "driver2_id"
+        occupant = get_driver(career, target[slot_key]) \
+            if target[slot_key] else None
+        if occupant is not None and occupant["id"] == d["id"]:
+            occupant = None
+        if occupant is not None and mode == "add":
+            mode = "replace"
+        if occupant is not None and mode == "swap":
+            if source is None:
+                return False, ("A free agent / F2 driver has no slot "
+                               "to swap into — use Replace instead.")
+            if source_slot[0] == "seat" and (occupant.get("status") == "f2"
+                                             or occupant.get("f2_tr")) \
+                    and career.get("phase") != "winter_break":
+                return False, (f"{occupant['name']} is still racing in "
+                               "F2 and cannot take a main seat until "
+                               "the F2 season ends.")
+            if occupant.get("ill_until_round"):
+                return False, (f"{occupant['name']} is "
+                               f"{occupant.get('ill_label') or 'ill'} and "
+                               "cannot be swapped while they recover.")
+    # The bill: the $0.5M force-action fee (paid TO the junior
+    # team) plus, when a driver is fully dropped to free agency
+    # (release, or replace displacing the seat occupant), that
+    # driver's normal contract break cost, paid by the parent.
+    dropped = None
+    if target_kind == "release" and junior_slot[0] in ("seat", "tr"):
+        dropped = d
+    elif occupant is not None and mode == "replace":
+        dropped = occupant
+    break_fee = break_fee_for_driver(career, dropped) if dropped else 0.0
+    total_bill = round(JUNIOR_FORCE_BRIBE + break_fee, 2)
+    if float(parent.get("money") or 0.0) < total_bill:
+        return False, (f"This forced move costs ${total_bill:.2f}M "
+                       f"(${JUNIOR_FORCE_BRIBE:.2f}M force fee"
+                       + (f" + ${break_fee:.2f}M contract break cost "
+                          f"for {dropped['name']}" if dropped else "")
+                       + f") — {parent['name']} only has "
+                       f"${float(parent.get('money') or 0.0):.2f}M.")
+    parent["money"] = round(float(parent["money"]) - total_bill, 2)
+    junior["money"] = round(float(junior["money"]) + JUNIOR_FORCE_BRIBE, 2)
+    bill_txt = (f"${total_bill:.2f}M total (${JUNIOR_FORCE_BRIBE:.2f}M "
+                f"force fee to {junior['name']}"
+                + (f" + ${break_fee:.2f}M break cost for "
+                   f"{dropped['name']}, paid by {parent['name']}"
+                   if dropped else "") + ")")
+
+    if target_kind == "release":
+        _release_to_free(career, d, junior)
+        _recompute_team_points(career, junior)
+        log_transfer(career,
+                     f"{d['name']} was dropped from {junior['name']} "
+                     f"by {parent['name']} (released to free agents)")
+        add_media_entry(
+            career,
+            f"{parent['name']} have dropped {d['name']} from "
+            f"{junior['name']} — the driver is a free agent.",
+            "transfer")
+        add_team_notice(
+            career, junior["id"],
+            f"{parent['name']} dropped {d['name']} from your lineup "
+            f"(released to free agents). "
+            f"${JUNIOR_FORCE_BRIBE:.2f}M force fee received; "
+            f"{parent['name']} paid the contract break cost.")
+        return True, (f"{d['name']} dropped from {junior['name']} "
+                      f"(free agent) ✓ — {bill_txt}.")
+
+    target_slot = ("seat", target_seat) if target_kind == "seat" \
+        else (target_kind, None)
+    displaced = None
+    if occupant is not None and mode == "replace":
+        displaced = occupant
+        _release_to_free(career, occupant, target)
+    if source is not None:
+        _detach_driver(career, d, source, source_slot)
+    if occupant is not None and mode == "swap":
+        _detach_driver(career, occupant, target, ("seat", target_seat))
+        _attach_driver(career, occupant, source, source_slot)
+        if source is junior and target is junior:
+            # v1.0.0 lock: both drivers in a forced within-junior
+            # swap are locked for the rest of the season.
+            d["junior_lock_year"] = career.get("year")
+            occupant["junior_lock_year"] = career.get("year")
+    _attach_driver(career, d, target, target_slot)
+    if source is parent and target is junior:
+        # v1.0.0 lock (Matthew 2026-12-21): a driver demoted from
+        # the parent team into the junior team is locked the same
+        # way — the junior cannot drop/swap them out this season;
+        # only the parent can change them.
+        d["junior_lock_year"] = career.get("year")
+    _recompute_team_points(career, parent)
+    _recompute_team_points(career, junior)
+    target_label = {"seat": f"Seat {target_seat}",
+                    "tr": "Test & Reserve",
+                    "academy": "the Academy"}[target_kind]
+    if occupant is not None and mode == "swap":
+        text = (f"{d['name']} swapped with {occupant['name']} — "
+                f"{d['name']} to {target['name']} ({target_label}), "
+                f"{occupant['name']} to {source['name']}")
+    else:
+        text = (f"{d['name']} was moved to {target['name']} "
+                f"({target_label}) by {parent['name']}"
+                + (f" — {displaced['name']} released to free agents"
+                   if displaced else ""))
+    log_transfer(career, text)
+    add_media_entry(
+        career,
+        f"{parent['name']} have reshuffled {junior['name']}'s lineup: "
+        f"{text}.",
+        "transfer")
+    add_team_notice(
+        career, junior["id"],
+        f"{parent['name']} reshuffled the lineup: {text}. "
+        f"${JUNIOR_FORCE_BRIBE:.2f}M force fee received.")
+    return True, f"{text} ✓ — {bill_txt}."
 
 
 def _recompute_team_points(career, team):
@@ -5321,12 +6093,31 @@ def bot_academy_step(career, team, rng=None, salaries=0.0, charges=0.0,
     (it acts every round, since the player is paying for it). Sets
     ai_academy_signed on a successful signing, so at most one
     academy signing happens per team per season either way."""
-    if (not team.get("ai_academy_signed")
-            and (not plan_gated
+    # v1.0.0 item 12: a Full house bot (auxiliary trait) keeps
+    # signing academy juniors until it hits its target roster —
+    # no season-plan gate, no one-per-season cap, a smaller money
+    # buffer, and level 5 even accepts the 4th-driver fine. The
+    # trait only steers bot-run teams (the manager assistant
+    # calling this for a human team keeps the baseline behaviour).
+    fh_level = trait_level(team, "full_house") \
+        if (team.get("is_ai") or not team.get("owner_player_id")) else 0
+    _tr_target, academy_target = full_house_targets(team)
+    if fh_level:
+        academy_cap = academy_target
+        buffer = max(2.0, 10.0 - 1.5 * fh_level)
+        gated = False
+        last_round = 10
+    else:
+        academy_cap = ACADEMY_FINE_FREE_COUNT
+        buffer = 10.0
+        gated = plan_gated
+        last_round = 6
+    if ((fh_level or not team.get("ai_academy_signed"))
+            and (not gated
                  or _ai_season_plan(career, team, "academy"))
-            and len(team_academy_drivers(career, team)) < ACADEMY_FINE_FREE_COUNT
-            and career.get("round", 1) <= 6
-            and team["money"] > salaries + charges + 10):
+            and len(team_academy_drivers(career, team)) < academy_cap
+            and career.get("round", 1) <= last_round
+            and team["money"] > salaries + charges + buffer):
         young = [d for d in career["drivers"]
                  if d["status"] in ("free", "f2")
                  and d["age"] <= ACADEMY_MAX_JOIN_AGE
@@ -5696,6 +6487,14 @@ def bot_reg_plan(career, team):
             adapt_estimate = perf * REG_ADAPT_COST_PER_POINT * share
         have = banked
         target = adapt_estimate + research_target
+        # v1.0.0 item 12: multi-season saving — while a minor
+        # change is next, save-leaning bots also bank toward the
+        # following MAJOR change's adaptation bill (the whole car
+        # at the adaptation cost), scaled by their horizon param.
+        # This is what lets a level-5 saver arrive at a major
+        # change with a war chest instead of starting from zero.
+        if not major and params["horizon"] > 0:
+            target += perf * REG_ADAPT_COST_PER_POINT * params["horizon"]
     return {
         "major": major,
         "adapt_estimate": round(adapt_estimate, 2),
@@ -5719,7 +6518,12 @@ def bot_reg_protected(career, team, plan=None):
     else:
         n = season_length(career)
         progress = max(0.0, min(1.0, (career.get("round", 1) - 1) / n))
-    saved_target = plan["target"] * (progress ** params["ramp_exp"])
+    # v1.0.0 item 12: reserve_mult scales the protected amount —
+    # a level-5 saver protects 2.2x the estimated bill (hoarding
+    # well past it), a level-5 investor only 0.2x (the current car
+    # comes first and the reg bill is next season's problem).
+    saved_target = (plan["target"] * params["reserve_mult"]
+                    * (progress ** params["ramp_exp"]))
     return max(0.0, saved_target - plan["have"])
 
 
@@ -5810,11 +6614,27 @@ def ai_act(career, team, rng=None):
     # v0.8.1: only ~40% of bot teams plan a T&R signing in a given
     # season (see _ai_season_plan) — the transfers list was drowning
     # in one-per-team-per-season T&R signings.
-    if (not team_tr_drivers(career, team)
-            and _ai_season_plan(career, team, "tr")
-            and career.get("round", 1) <= 6
+    # v1.0.0 item 12: a Full house bot signs T&R drivers up to
+    # its target roster (level 4-5: 3 T&R drivers, accepting the
+    # extra-driver fine for the research multiplier), without the
+    # season-plan gate and deeper into the season.
+    fh_level = trait_level(team, "full_house")
+    tr_target, _academy_target = full_house_targets(team)
+    if fh_level:
+        tr_wanted = len(team_tr_drivers(career, team)) < tr_target
+        tr_gate = True
+        tr_last_round = 10
+        tr_buffer = max(2.0, 10.0 - 1.5 * fh_level)
+    else:
+        tr_wanted = not team_tr_drivers(career, team)
+        tr_gate = _ai_season_plan(career, team, "tr")
+        tr_last_round = 6
+        tr_buffer = 10.0
+    if (tr_wanted
+            and tr_gate
+            and career.get("round", 1) <= tr_last_round
             and not in_debt
-            and team["money"] > salaries + charges + 10):
+            and team["money"] > salaries + charges + tr_buffer):
         young = [d for d in career["drivers"]
                  if d["status"] in ("free", "f2") and d["age"] <= 25
                  and not (d.get("academy_team_id")
@@ -5856,11 +6676,12 @@ def ai_act(career, team, rng=None):
     plan = bot_reg_plan(career, team)
     protected = bot_reg_protected(career, team, plan)
     spendable = max(0.0, team["money"] - salaries - charges - protected)
-    if spendable >= 10:
-        round_funds = (spendable - 1) * (rng.random() * 0.35 + 0.2)
-    else:
-        round_funds = (spendable - 1) * (rng.random() * 0.35)
-    round_funds *= params["current_mult"]
+    # v1.0.0 item 12: the Primary trait sets what share of the
+    # spendable money goes into the current car each round — a
+    # level-5 Aggressive investor spends ~every cent above its
+    # (small) reserve, a level-5 saver only a trickle.
+    jitter = 0.8 + rng.random() * 0.4
+    round_funds = max(0.0, spendable - 1) * params["spend_frac"] * jitter
     round_funds = min(round_funds, spendable)
     if round_funds > 0.5:
         # v0.4: the T&R research bonus applies to bots too — each
@@ -5876,6 +6697,8 @@ def ai_act(career, team, rng=None):
         reli_money = round_funds - perf_money
         team["perf_res"] += perf_money * mult
         team["reli_res"] += reli_money * mult
+        team["perf_res_gross"] = float(team.get("perf_res_gross") or 0.0) + perf_money
+        team["reli_res_gross"] = float(team.get("reli_res_gross") or 0.0) + reli_money
         team["money"] -= round_funds
         # v0.5.3: bots develop whenever the banked research is worth
         # converting (combined pool > 2.0) — the old 50% coin flip
@@ -5883,9 +6706,12 @@ def ai_act(career, team, rng=None):
         if (team["perf_res"] + team["reli_res"]) > 2.0:
             # v0.5: bots develop with the same driver factor as humans
             # (their main + T&R drivers contribute) — bot parity.
-            team["perf"] += (add_perf_gain(team["perf"], team["perf_res"])
-                             * team_dev_factor(career, team))
+            team["perf"] = min(PERF_MAX, team["perf"] + (
+                add_perf_gain(team["perf"], team["perf_res"])
+                * team_dev_factor(career, team)))
             team["perf_res"] = 0.0
+            team["perf_res_gross"] = 0.0
+            team["reli_res_gross"] = 0.0
             # v0.6.1: the reliability cap is 1.0 (was 0.99), so a bot
             # team can reach "all good" too — 0% DNF chance.
             team["rel"] = max(0.5, min(1.0, team["rel"] + add_rel_gain(team["reli_res"])))
@@ -6563,13 +7389,11 @@ def driver_meeting_step(career, rng=None):
                 _set_driver_meeting_cooldown(career, d["id"])
         else:
             career.setdefault("driver_meeting_requests", []).append(req)
-            career.setdefault("team_notices", []).append({
-                "team_id": team["id"],
-                "text": (f"{d['name']} has requested a secret meeting "
-                         f"with your team about Seat {seat} — answer "
-                         f"in the Driver Market tab."),
-                "year": career.get("year"), "round": career.get("round"),
-            })
+            add_team_notice(
+                career, team["id"],
+                f"{d['name']} has requested a secret meeting "
+                f"with your team about Seat {seat} — answer "
+                f"in the Driver Market tab.")
 
 
 def respond_driver_meeting(career, team_id, request_id, accept, rng=None):
@@ -7011,6 +7835,10 @@ def open_calendar_vote(career, rng=None):
     exactly that delta (no RNG on top); unedited bots vote by the
     usual formula."""
     rng = rng or random
+    # v1.0.0 item 4: voting Off in career setup locks the season
+    # length for the whole career — no vote ever opens.
+    if not career.get("voting_on", True):
+        return None
     vote = career.get("calendar_vote")
     if vote and vote.get("year") == career.get("year"):
         return vote
@@ -7053,6 +7881,8 @@ def cheat_set_bot_vote(career, team_id, delta):
     team = get_team(career, team_id)
     if not team:
         return False, "No such team."
+    if not career.get("voting_on", True):
+        return False, "Calendar voting is off for this career."
     if not (team.get("is_ai") or not team.get("owner_player_id")):
         return False, "Only bot teams' votes can be edited."
     if bot_vote_editing_locked(career):
@@ -7089,6 +7919,8 @@ def cheat_set_bot_vote(career, team_id, delta):
 def cast_calendar_vote(career, team_id, delta):
     """A human team casts (or changes) its calendar vote while the
     poll is open. Returns (ok, message)."""
+    if not career.get("voting_on", True):
+        return False, "Calendar voting is off for this career."
     vote = career.get("calendar_vote")
     if not vote or vote.get("year") != career.get("year") or vote.get("resolved"):
         return False, "The calendar vote is not open."
@@ -7516,6 +8348,10 @@ def end_of_season(career, rng=None):
     # comes back and their seat is theirs again, before any of the
     # standings / retirements / contracts below read the lineups.
     restore_ill_drivers(career, force=True)
+    # v1.0.0 junior lock: clears at season rollover — the winter
+    # break into the next season is unlocked.
+    for d in career["drivers"]:
+        d.pop("junior_lock_year", None)
     standings = race_mod.constructor_standings(career)
     # v0.2: driver_standings() also lists replaced drivers (free agents
     # with points), and v0.4.4: any driver who raced in F1 this season
@@ -9752,14 +10588,15 @@ def cheat_state(career):
         # v0.9.5 item 3: the "Team Traits" toggle (OFF = the game
         # auto-changes traits each rollover; traits stay editable).
         "team_traits_custom": bool(career.get("team_traits_custom", False)),
+        # v1.0.0 item 4: voting off hides the bot-vote editors.
+        "voting_on": career.get("voting_on", True) is not False,
         "teams": [{"id": t["id"], "name": t["name"], "colour": t["colour"],
                    "perf": t["perf"], "money": t["money"],
                    # v0.9.5 Addition B: reliability for the pop-up.
                    "rel": t.get("rel", 1.0),
                    # v0.9.5 item 3: traits + aggression, shown next
                    # to each team and editable in the team pop-up.
-                   "traits": list(t.get("traits") or []),
-                   "aggression": int(t.get("aggression") or 3),
+                   "bot_traits": valid_bot_traits(t.get("bot_traits")),
                    "is_ai": bool(t.get("is_ai"))} for t in teams],
         "drivers": drv_rows,
         "constructors": [{"id": t["id"], "name": t["name"],
@@ -9866,7 +10703,7 @@ def _cheat_editable(career, driver_id):
 def cheat_adjust(career, team_id, perf_delta=None, money_delta=None,
                  reliability_delta=None):
     """Change one team's car perf, money and reliability. Perf is
-    clamped to [0, 400]; money is floored at $0 — if the team is
+    clamped to [0, PERF_MAX]; money is floored at $0 — if the team is
     already negative, a negative money change is refused outright
     (no change at all), a positive one is allowed (the result may
     still be negative). v0.9.5 Addition B: reliability_delta is in
@@ -9889,7 +10726,7 @@ def cheat_adjust(career, team_id, perf_delta=None, money_delta=None,
     if md < 0 and team["money"] < 0:
         return False, (f"{team['name']} is already ${team['money']:.2f}M — "
                        "money cannot go further down, only up.")
-    new_perf = min(400.0, max(0.0, team["perf"] + pd))
+    new_perf = min(PERF_MAX, max(0.0, team["perf"] + pd))
     new_money = team["money"] + md
     if team["money"] >= 0 and new_money < 0:
         new_money = 0.0
@@ -9980,50 +10817,41 @@ def set_team_traits_custom(career, on):
                   "traits each season (still editable here) ✓")
 
 
-def cheat_set_traits(career, team_id, traits, aggression):
-    """v0.9.5 item 3: set a team's traits (1-2 of invest / save /
-    balanced / supply) and aggression (1-5) from the cheats menu.
-    Server-authoritative; no log entry."""
+def cheat_set_traits(career, team_id, bot_traits):
+    """v1.0.0 item 12: set a team's bot traits from the cheats
+    menu — exactly one Primary trait (invest / save / balanced)
+    with its own level 1-5, plus Auxiliary traits (supply /
+    full_house) each level 0-5 (0 = off). Server-authoritative;
+    no log entry."""
     team = get_team(career, team_id)
     if not team:
         return False, "No such team."
-    if not isinstance(traits, (list, tuple)):
-        return False, "Traits must be a list."
-    clean = []
-    for t in traits:
-        t = str(t).strip().lower()
-        if t not in BOT_TRAITS:
-            return False, f"Unknown trait: {t}."
-        if t in clean:
-            return False, "Traits must be distinct."
-        clean.append(t)
-    if not clean:
-        return False, "A team needs at least one trait."
-    if len(clean) > 2:
-        return False, "A team can have at most two traits."
-    try:
-        agg = int(float(aggression))
-    except (TypeError, ValueError):
-        return False, "Aggression must be a number from 1 to 5."
-    agg = max(1, min(5, agg))
-    team["traits"] = clean
-    team["aggression"] = agg
-    labels = {"invest": "loves investing in the current car",
-              "save": "loves saving for the future",
-              "balanced": "loves being balanced",
-              "supply": "loves supplying others"}
-    return True, (f"{team['name']}: "
-                  + ", ".join(labels[t] for t in clean)
-                  + f" (aggression {agg}) ✓")
+    clean = valid_bot_traits(bot_traits)
+    if clean is None:
+        return False, ("Traits need exactly one primary trait "
+                       "(invest, save or balanced).")
+    team["bot_traits"] = clean
+    labels = {"invest": "Aggressive investments",
+              "save": "Saves for the future",
+              "balanced": "Balanced",
+              "supply": "Loves supplying",
+              "full_house": "Full house"}
+    parts = [f"{labels[clean['primary']]} "
+             f"(level {clean['primary_level']})"]
+    for name in AUX_TRAITS:
+        if clean["aux"][name]:
+            parts.append(f"{labels[name]} (level {clean['aux'][name]})")
+    return True, f"{team['name']}: " + ", ".join(parts) + " ✓"
 
 
 def auto_change_traits(career, rng=None):
-    """v0.9.5 item 3: the game's seasonal trait reshuffle (Team
-    Traits toggle OFF) — 1-3 changes in total across the grid's bot
-    teams, each change being a trait swap/add/remove or an
-    aggression step. Returns the list of (team_id, what) changes
-    (for tests; nothing is logged to Media — traits are
-    cheats-menu information)."""
+    """v1.0.0 item 12: the game's seasonal trait drift (Team
+    Traits toggle OFF) — 1-3 changes in total across the grid's
+    bot teams. Each change is one of: a trait level step (primary
+    or an active auxiliary, bouncing off the bounds), a primary
+    trait switch, or an auxiliary trait toggling on/off. Returns
+    the list of (team_id, what) changes (for tests; nothing is
+    logged to Media — traits are cheats-menu information)."""
     rng = rng or random
     bots = [t for t in career["teams"]
             if t.get("is_ai") or not t.get("owner_player_id")]
@@ -10032,41 +10860,48 @@ def auto_change_traits(career, rng=None):
     changes = []
     for _ in range(rng.randint(1, 3)):
         team = rng.choice(bots)
-        traits = [t for t in (team.get("traits") or []) if t in BOT_TRAITS]
-        if not traits:
-            traits, agg = random_traits(rng)
-            team["traits"] = traits
-            team["aggression"] = agg
+        traits = valid_bot_traits(team.get("bot_traits"))
+        if traits is None:
+            team["bot_traits"] = random_bot_traits(rng)
             changes.append((team["id"], "assigned"))
             continue
         roll = rng.random()
-        if roll < 0.4:
-            # Aggression step (bounce off the bounds).
-            agg = max(1, min(5, int(team.get("aggression") or 3)))
-            step = rng.choice([-1, 1])
-            new_agg = agg + step
-            if new_agg < 1 or new_agg > 5:
-                new_agg = agg - step
-            team["aggression"] = new_agg
-            changes.append((team["id"], f"aggression {agg}->{new_agg}"))
-        elif roll < 0.75 or len(traits) >= 2:
-            # Swap one trait for a different one.
-            old = rng.choice(traits)
-            pool = [t for t in BOT_TRAITS if t not in traits]
-            new = rng.choice(pool)
-            traits[traits.index(old)] = new
-            team["traits"] = traits
-            changes.append((team["id"], f"trait {old}->{new}"))
-        else:
-            # Add a second trait (or, with two already, drop one).
-            if len(traits) == 1:
-                pool = [t for t in BOT_TRAITS if t not in traits]
-                traits.append(rng.choice(pool))
-                changes.append((team["id"], "trait added"))
+        if roll < 0.45:
+            # Level step on the primary or an active auxiliary.
+            slots = ["primary"] + [n for n in AUX_TRAITS
+                                   if traits["aux"][n] > 0]
+            slot = rng.choice(slots)
+            if slot == "primary":
+                old = traits["primary_level"]
+                step = rng.choice([-1, 1])
+                new = old + step
+                if new < 1 or new > 5:
+                    new = old - step
+                traits["primary_level"] = new
+                what = f"primary level {old}->{new}"
             else:
-                traits.remove(rng.choice(traits))
-                changes.append((team["id"], "trait removed"))
-            team["traits"] = traits
+                old = traits["aux"][slot]
+                step = rng.choice([-1, 1])
+                new = old + step
+                if new < 1 or new > 5:
+                    new = old - step
+                traits["aux"][slot] = new
+                what = f"{slot} level {old}->{new}"
+        elif roll < 0.75:
+            old = traits["primary"]
+            traits["primary"] = rng.choice(
+                [t for t in PRIMARY_TRAITS if t != old])
+            what = f"primary {old}->{traits['primary']}"
+        else:
+            name = rng.choice(AUX_TRAITS)
+            if traits["aux"][name]:
+                traits["aux"][name] = 0
+                what = f"{name} off"
+            else:
+                traits["aux"][name] = _random_trait_level(rng)
+                what = f"{name} on"
+        team["bot_traits"] = traits
+        changes.append((team["id"], what))
     return changes
 
 
@@ -10217,6 +11052,7 @@ def public_state(career, chart_on, viewer_team_id=None):
         # v0.9.5 item 3: traits + aggression are cheats-menu
         # information — never in the broadcast. Item 4: relation
         # quality tracking is internal too.
+        team.pop("bot_traits", None)
         team.pop("traits", None)
         team.pop("aggression", None)
         team.pop("relation_donations_count", None)
@@ -10354,6 +11190,22 @@ def public_state(career, chart_on, viewer_team_id=None):
             if r.get("team_id") == viewer_team_id]
     else:
         state["my_meeting_requests"] = []
+    # v1.0.0 item 11: the winter-break status is public to every
+    # viewer (the permanent WB pop-up shows round / phase / who we
+    # are waiting on, team or no team).
+    if career.get("phase") == "winter_break":
+        ready_ids = set(career.get("wb_ready") or [])
+        state["wb_status"] = {
+            "round": career.get("wb_round", 0),
+            "total_rounds": WINTER_BREAK_ROUNDS,
+            "ready": list(career.get("wb_ready") or []),
+            "done": bool(career.get("wb_done")),
+            "phase": career.get("wb_phase") or "approaches",
+            "waiting": [t["name"] for t in career["teams"]
+                        if t.get("owner_player_id")
+                        and t["id"] not in ready_ids
+                        and not career.get("wb_done")],
+        }
     if chart_on:
         return state
     for team in state["teams"]:
@@ -10365,6 +11217,8 @@ def public_state(career, chart_on, viewer_team_id=None):
             team.pop("rel", None)
             team.pop("perf_res", None)
             team.pop("reli_res", None)
+            team.pop("perf_res_gross", None)
+            team.pop("reli_res_gross", None)
             team.pop("reg_research", None)
     for d in state["drivers"]:
         d.pop("perf", None)

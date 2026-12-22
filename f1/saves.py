@@ -14,7 +14,13 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-SAVE_VERSION = 24  # v0.9.7: relation counter-proposals (edited +
+SAVE_VERSION = 25  # v1.0.0: bot traits revamped (one Primary +
+# Auxiliary traits, per-trait levels — existing saves re-randomise),
+# too-dark team colours brightened (existing careers recoloured),
+# car perf ceiling 400 -> 500 (perf clamped), research gross pools,
+# team notices trimmed to the latest 5 per team, lobby career
+# setup fields (career_type / career_year / voting_on, defaults
+# Modified / 2026 / On for old saves). v0.9.7: relation counter-proposals (edited +
 # original terms on relation_proposals) + driver-initiated secret
 # meetings (driver_meeting_requests / driver_meeting_cooldowns) +
 # anti-rust tracking (seatless_seasons on every driver) + cheats
@@ -198,6 +204,7 @@ def migrate_save(doc):
     'Round N' with no tables to revisit."""
     if not isinstance(doc, dict):
         return doc
+    _incoming_version = doc.get("version") or 0
     doc.setdefault("results_vote", [])
     doc.setdefault("results_stage", None)
     # v0.2: standings carry-over — old saves open in tie-break order.
@@ -612,7 +619,7 @@ def migrate_save(doc):
     # freeze snapshot. Existing careers keep their 12-round season;
     # grid teams get randomised traits (deterministic per team id);
     # stored teams stay trait-less until they join.
-    from .game import seeded_traits_for as _seeded_traits_for
+    from .game import seeded_bot_traits_for as _seeded_bot_traits_for
     if not doc.get("season_length"):
         doc["season_length"] = 12
     doc.setdefault("next_season_length", None)
@@ -626,10 +633,7 @@ def migrate_save(doc):
     doc.setdefault("wb_meeting_paid", {})
     doc.setdefault("wb_last_results", [])
     for team in doc.get("teams") or []:
-        if not team.get("traits"):
-            team["traits"], team["aggression"] = _seeded_traits_for(
-                team.get("id") or team.get("name") or "")
-        team.setdefault("aggression", 3)
+        team.setdefault("bot_traits", None)
         team.setdefault("relation_donations_count", 0)
         team.setdefault("relation_donations_total", 0.0)
         if team.get("sup_stage"):
@@ -640,8 +644,7 @@ def migrate_save(doc):
             team["reg_unadapted_initial"] = float(
                 team.get("reg_unadapted") or 0.0)
     for team in doc.get("stored_teams") or []:
-        team.setdefault("traits", [])
-        team.setdefault("aggression", 3)
+        team.setdefault("bot_traits", None)
         team.setdefault("relation_donations_count", 0)
         team.setdefault("relation_donations_total", 0.0)
         team.setdefault("relation_since_year", None)
@@ -656,6 +659,72 @@ def migrate_save(doc):
     doc.setdefault("cheat_bot_votes", {})
     for d in doc.get("drivers") or []:
         d.setdefault("seatless_seasons", 0)
+    # v1.0.0 (save v25): bot traits revamped, colours brightened,
+    # perf ceiling 500, research gross pools, notices latest-5,
+    # lobby career-setup fields.
+    from .game import valid_bot_traits as _valid_bot_traits
+    # Too-dark team colours (v1.0.0 item 9): recoloured by team
+    # identity for grid + stored teams, and by exact old hex for a
+    # custom team that picked one of the old dark presets.
+    _recolour_by_name = {
+        "Red Bull": "#4361EE", "Alfa Romeo": "#C1121F",
+        "Ford": "#0057FF", "Bugatti": "#00B4D8",
+        "Jaguar": "#00A878", "Peugeot": "#B565D8",
+        "Hispano-Suiza": "#C9184A", "Rolls-Royce": "#9D4EDD",
+    }
+    _recolour_by_hex = {
+        "#145984": "#4361EE", "#9B0000": "#C1121F",
+        "#00095B": "#0057FF", "#0055A4": "#00B4D8",
+        "#00503F": "#00A878", "#7A1FA2": "#B565D8",
+        "#6E1423": "#C9184A", "#4A235A": "#9D4EDD",
+        "#8B4513": "#B5651D", "#2D3436": "#636E72",
+        "#AD1457": "#E84393",
+    }
+    for team in (doc.get("teams") or []) + (doc.get("stored_teams") or []):
+        if team.get("name") in _recolour_by_name:
+            team["colour"] = _recolour_by_name[team["name"]]
+        elif str(team.get("colour") or "").upper() in _recolour_by_hex:
+            team["colour"] = _recolour_by_hex[str(team["colour"]).upper()]
+        # Perf ceiling 400 -> 500: existing perf values are kept,
+        # only clamped into the new range (headroom is the point).
+        try:
+            team["perf"] = max(0.0, min(500.0, float(team.get("perf") or 0.0)))
+        except (TypeError, ValueError):
+            team["perf"] = 150.0
+        team.setdefault("perf_res_gross", 0.0)
+        team.setdefault("reli_res_gross", 0.0)
+        team.pop("traits", None)
+        team.pop("aggression", None)
+    # Traits: an existing career's traits are re-randomised once
+    # on the v25 migration (the old 1-2 traits + general aggression
+    # shape is gone); a v25 save keeps its traits (cheats edits
+    # included) on later loads.
+    for team in doc.get("teams") or []:
+        if _incoming_version < 25 or _valid_bot_traits(
+                team.get("bot_traits")) is None:
+            team["bot_traits"] = _seeded_bot_traits_for(
+                str(team.get("id") or team.get("name") or "") + ":v25")
+    for team in doc.get("stored_teams") or []:
+        if _valid_bot_traits(team.get("bot_traits")) is None:
+            team["bot_traits"] = None
+    # Junior forced-swap lock (v1.0.0): absent in old saves = none.
+    for d in doc.get("drivers") or []:
+        d.setdefault("junior_lock_year", None)
+    # Team notices: latest 5 per team.
+    _notices = doc.get("team_notices") or []
+    _kept = []
+    _counts = {}
+    for notice in reversed(_notices):
+        tid = notice.get("team_id")
+        _counts[tid] = _counts.get(tid, 0) + 1
+        if _counts[tid] <= 5:
+            _kept.append(notice)
+    doc["team_notices"] = list(reversed(_kept))
+    # Lobby career setup: an old save is a Modified career (its
+    # grid is whatever it is), 2026 preset, voting On.
+    doc.setdefault("career_type", "modified")
+    doc.setdefault("career_year", 2026)
+    doc.setdefault("voting_on", True)
     # v0.7.2: a document that has been through every migration step
     # above IS at the current format, so it reports the current
     # version — an old save loaded through load_save used to keep

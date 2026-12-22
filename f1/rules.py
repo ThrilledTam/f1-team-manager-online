@@ -75,7 +75,7 @@ def reg_change(grid_avg, target, perf, research, rng=None):
 # backmarker starts fully adapted). The research gain keeps the
 # 12*log1p shape and the 70%-of-target cap from regChange().
 # ---------------------------------------------------------------------------
-REG_ADAPT_COST_PER_POINT = 0.50   # $M per point of car perf adapted
+REG_ADAPT_COST_PER_POINT = 0.5   # $M per point of car perf adapted
 REG_OPENS_ROUND = 7               # reg research opens at round 7
 WINTER_BREAK_ROUNDS = 3           # v0.4: winter break is 3 offer rounds
 TR_RESEARCH_BONUS = 0.25          # v0.4: +25% research per T&R driver
@@ -250,9 +250,9 @@ def reg_squeeze(perfs):
 
 # v0.5.2: Develop gain — no hard cap (Matthew never likes hard caps).
 # Two diminishing returns instead:
-#   (1) headroom: gain scales with (400 - perf)/400, so research gets
-#       less effective the closer a car is to perf 400 and fades to
-#       zero at 400;
+#   (1) headroom: gain scales with (PERF_MAX - perf)/PERF_MAX, so
+#       research gets less effective the closer a car is to the perf
+#       ceiling and fades to zero there (v1.0.0: ceiling 400 -> 500);
 #   (2) sqrt(pool): doubling the banked research only multiplies the
 #       gain by ~1.41x, so saving up money at a low perf and dumping
 #       it all at once is inefficient — developing regularly wins.
@@ -261,18 +261,19 @@ def reg_squeeze(perfs):
 # Aston 125 -> 213.7, top of the chart). The driver development
 # factor is applied by the caller (do_develop), not here.
 DEV_GAIN_K = 12.0
+PERF_MAX = 500.0  # v1.0.0: car perf ceiling (was 400)
 
 
 def add_perf_gain(perf, investment):
-    """v0.5.2: performance += DEV_GAIN_K * ((400 - perf)/400) * sqrt(pool).
+    """v0.5.2: performance += DEV_GAIN_K * ((PERF_MAX - perf)/PERF_MAX) * sqrt(pool).
 
     Calibrated so the normal round is unchanged: $3M at perf 165
     (pool 6.0) gains ~20.9 before the driver factor (old: 22.1),
     while the $7M dump at perf 125 gains ~34.2 (old: 88.7).
     """
-    if perf >= 400.0:
+    if perf >= PERF_MAX:
         return 0.0
-    headroom = min(1.0, max(0.0, (400.0 - perf) / 400.0))
+    headroom = min(1.0, max(0.0, (PERF_MAX - perf) / PERF_MAX))
     pool = max(0.0, investment)
     return DEV_GAIN_K * headroom * math.sqrt(pool)
 
