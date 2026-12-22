@@ -1,5 +1,5 @@
 """
-F1 Team Manager Online — v0.8.1 (beta)
+F1 Team Manager Online — v1.0.0
 ===================================
 A clean online rebuild of Matthew's PyCharm F1 team-manager simulator
 (Main.py is the source of truth; MainMod.py is ignored).
@@ -39,8 +39,10 @@ Then open http://localhost:8000
 
 Protocol (JSON over one WebSocket per player, endpoint /ws):
   Client -> server:
-    create_room  {nickname, colour}
-    join_room    {code, nickname, colour}
+    create_room  {nickname}               # v1.0.0: no player colours;
+                                          # a default Stock career is
+                                          # set up in the lobby at once
+    join_room    {code, nickname}
     rejoin       {code, player_id}
     update_settings {chart_on}            # host, lobby only
     kick_player  {player_id}              # host, lobby only
@@ -48,8 +50,19 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
     save_career  {name}                   # host, career must exist
     load_save    {save_id}                # host, lobby only
     delete_save  {save_id}                # host
-    new_career   {name?, season_length?}  # host, lobby only; v0.9.5:
-                                          # season_length 12-24 (default 16)
+    new_career   {name?, season_length?, career_type?, voting_on?}
+                                          # host, lobby only; season_length
+                                          # 12-24 (default 16); career_type
+                                          # stock|modified|custom
+    setup_career {career_type?, season_length?, voting_on?, name?}
+                                          # v1.0.0: host lobby career setup
+                                          # (loaded careers: locked)
+    grid_edit    {edits}                  # v1.0.0: host saves a full-grid
+                                          # lineup edit (pre-career)
+    custom_grid  {teams}                  # v1.0.0: host saves the built
+                                          # Custom grid (pre-career)
+    set_ready    {ready}                  # v1.0.0: Ready Up (lobby; needs
+                                          # a team; host needs everyone)
     choose_team  {team_id}                # lobby / takeover
     leave_team   {}                       # v0.6.6: lobby only — leave the
                                           # team you picked before the
@@ -77,7 +90,7 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
     develop      {}
     tuning       {value}                  # -3..3
     reg_research {amount}
-    reg_adapt    {points?}             # adapt unadapted parts, $0.30M/pt;
+    reg_adapt    {points?}             # adapt unadapted parts, $0.50M/pt;
                                        # no points = adapt all
     sign_driver  {driver_id, seat, contract_years}  # round only (winter
                                                      # break uses offers);
@@ -257,7 +270,7 @@ async def lifespan(_app):
         task.cancel()
 
 
-app = FastAPI(title="F1 Team Manager Online v0.7.5", lifespan=lifespan)
+app = FastAPI(title="F1 Team Manager Online v1.0.0", lifespan=lifespan)
 
 ROOMS = {}          # code -> room dict
 MAX_PLAYERS = 10
@@ -308,7 +321,7 @@ def new_code():
             return code
 
 
-def new_room(host_nickname, host_colour):
+def new_room(host_nickname, host_colour=None):
     code = new_code()
     room = {
         "code": code,
@@ -317,7 +330,7 @@ def new_room(host_nickname, host_colour):
         # creator and returns to them on rejoin — a transient
         # disconnect must not lose it (see promote_host_if_needed).
         "creator_id": None,
-        "players": [],          # {player_id, nickname, colour, connected, joined_at}
+        "players": [],          # {player_id, nickname, ready, connected, joined_at}
         "career": None,        # career dict or None
         "career_mode": None,   # None | "new" | "loaded"
         "started": False,
@@ -329,12 +342,14 @@ def new_room(host_nickname, host_colour):
     return room
 
 
-def add_player(room, nickname, colour, player_id=None):
+def add_player(room, nickname, colour=None, player_id=None):
+    # v1.0.0 item 4: no player colours any more — the colour
+    # argument is accepted and ignored (old clients / tests).
     pid = player_id or uuid.uuid4().hex[:12]
     player = {
         "player_id": pid,
         "nickname": (nickname or "Player").strip()[:20] or "Player",
-        "colour": colour if colour in PALETTE + CUSTOM_COLOURS else random.choice(PALETTE),
+        "ready": False,
         "connected": True,
         "joined_at": time.time(),
         "last_seen": time.time(),
@@ -348,6 +363,15 @@ def add_player(room, nickname, colour, player_id=None):
         room["creator_id"] = pid
     room["empty_since"] = None
     return player
+
+
+def reset_ready(room, player_id=None):
+    """v1.0.0 item 4: Ready Up resets when the lobby state changes
+    under the players — a team-pick change resets that player;
+    a setup change / grid edit / save load resets everyone."""
+    for p in room["players"]:
+        if player_id is None or p["player_id"] == player_id:
+            p["ready"] = False
 
 
 def get_player(room, player_id):
@@ -531,11 +555,12 @@ def room_public(room, viewer_player_id=None):
         "takeover_grace_seconds": TAKEOVER_GRACE_SECONDS,
         "players": [
             {"player_id": p["player_id"], "nickname": p["nickname"],
-             "colour": p["colour"], "connected": p["connected"],
+             "ready": bool(p.get("ready")), "connected": p["connected"],
              "disconnected_at": p.get("disconnected_at"),
              "is_host": p["player_id"] == room["host_id"],
              "team_id": (my_team_for(room, p["player_id"]) or {}).get("id"),
-             "team_name": (my_team_for(room, p["player_id"]) or {}).get("name")}
+             "team_name": (my_team_for(room, p["player_id"]) or {}).get("name"),
+             "team_colour": (my_team_for(room, p["player_id"]) or {}).get("colour")}
             for p in room["players"]
         ],
         "career": game.public_state(career, room["chart_on"],
@@ -585,6 +610,7 @@ def my_team_public(room, player_id):
     out.pop("reg_unadapted_initial", None)
     # v0.9.5: traits/aggression are cheats-menu information (even
     # for your own team), and relation-quality tracking is internal.
+    out.pop("bot_traits", None)
     out.pop("traits", None)
     out.pop("aggression", None)
     out.pop("relation_donations_count", None)
@@ -651,7 +677,7 @@ def my_team_public(room, player_id):
     # happy-driver messages for this team.
     out["activities"] = [dict(a) for a in game.ACTIVITIES]
     out["notices"] = [n for n in career.get("team_notices") or []
-                      if n.get("team_id") == team["id"]]
+                      if n.get("team_id") == team["id"]][-5:]
     out["driver_messages"] = [m for m in career.get("driver_messages") or []
                               if m.get("team_id") == team["id"]]
     # v0.5: the team's driver development factor (1 + main 2 + T&R
@@ -807,7 +833,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v0.9.7"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v1.0.0"}
 
 
 @app.get("/api/saves")
@@ -856,9 +882,17 @@ async def ws_endpoint(ws: WebSocket):
                 continue
 
             if mtype == "create_room":
-                room = new_room(msg.get("nickname"), msg.get("colour"))
-                player = add_player(room, msg.get("nickname"), msg.get("colour"))
+                room = new_room(msg.get("nickname"))
+                player = add_player(room, msg.get("nickname"))
                 player["ws"] = ws
+                # v1.0.0 item 4: the lobby opens with a default
+                # Stock 2026 career already set up (16 rounds,
+                # voting On) so the team table is there at once;
+                # the host changes the setup or imports a save.
+                room["career"] = game.build_new_career(
+                    "My F1 Career", player["nickname"],
+                    chart_on=room["chart_on"], season_length=16)
+                room["career_mode"] = "new"
                 await ws.send_json({"type": "joined", "code": room["code"],
                                     "player_id": player["player_id"],
                                     "room": room_public(room, player["player_id"])})
@@ -877,7 +911,7 @@ async def ws_endpoint(ws: WebSocket):
                     await send_error(ws, "That room is full (10 players max).")
                     room = None
                     continue
-                player = add_player(room, msg.get("nickname"), msg.get("colour"))
+                player = add_player(room, msg.get("nickname"))
                 player["ws"] = ws
                 await ws.send_json({"type": "joined", "code": room["code"],
                                     "player_id": player["player_id"],
@@ -924,8 +958,8 @@ async def ws_endpoint(ws: WebSocket):
                 if doc.get("phase") == "finished":
                     await send_error(ws, "That career is finished (30 seasons played).")
                     continue
-                room = new_room(msg.get("nickname"), msg.get("colour"))
-                player = add_player(room, msg.get("nickname"), msg.get("colour"))
+                room = new_room(msg.get("nickname"))
+                player = add_player(room, msg.get("nickname"))
                 player["ws"] = ws
                 for t in doc["teams"]:
                     t["is_ai"] = True
@@ -966,6 +1000,7 @@ async def ws_endpoint(ws: WebSocket):
                         room["chart_on"] = bool(msg["chart_on"])
                         if room.get("career"):
                             room["career"]["settings"]["chart_on"] = room["chart_on"]
+                        reset_ready(room)
                     await broadcast(room)
 
             elif mtype == "kick_player":
@@ -1065,6 +1100,7 @@ async def ws_endpoint(ws: WebSocket):
                         room["career"] = doc
                         room["career_mode"] = "loaded"
                         room["chart_on"] = bool(doc.get("settings", {}).get("chart_on", True))
+                        reset_ready(room)
                         # v0.4.1: do NOT open the winter-break round here
                         # (see create_from_save) — it opens at
                         # start_career, once the humans have picked
@@ -1080,24 +1116,115 @@ async def ws_endpoint(ws: WebSocket):
                     await ws.send_json({"type": "saves_list",
                                         "saves": list_saves(SAVES_DIR)})
 
-            elif mtype == "new_career":
+            elif mtype in ("new_career", "setup_career"):
+                # v1.0.0 item 4: lobby career setup. new_career
+                # (re)builds the career from the setup; setup_career
+                # changes the setup in place — switching to Custom
+                # rebuilds as a clean slate, switching back to
+                # Stock/Modified from Custom (or Modified -> Stock)
+                # rebuilds the Stock grid, Stock -> Modified just
+                # relabels (the host then edits). Season length /
+                # voting changes apply in place. A loaded career's
+                # setup is locked (greyed in the lobby).
                 if not is_host:
-                    await send_error(ws, "Only the host can start a career.")
+                    await send_error(ws, "Only the host can change the career setup.")
                 elif room["started"]:
                     await send_error(ws, "A career is already running.")
+                elif mtype == "setup_career" and room["career_mode"] == "loaded":
+                    await send_error(ws, "A loaded career's setup is locked.")
                 else:
-                    # v0.9.5 item 9: the career-setup season length
-                    # (12-24; the setup default is 16).
+                    current = room.get("career") or {}
                     try:
-                        season_length = int(msg.get("season_length", 16))
+                        season_length = int(msg.get(
+                            "season_length",
+                            current.get("season_length", 16)))
                     except (TypeError, ValueError):
                         season_length = 16
                     season_length = max(12, min(24, season_length))
-                    room["career"] = game.build_new_career(
-                        msg.get("name") or "My F1 Career",
-                        player["nickname"], chart_on=room["chart_on"],
-                        season_length=season_length)
-                    room["career_mode"] = "new"
+                    career_type = msg.get("career_type") or \
+                        current.get("career_type") or "stock"
+                    if career_type not in ("stock", "modified", "custom"):
+                        career_type = "stock"
+                    voting_on = msg.get("voting_on")
+                    if voting_on is None:
+                        voting_on = current.get("voting_on", True)
+                    name = msg.get("name") or current.get("name") \
+                        or "My F1 Career"
+                    old_type = current.get("career_type")
+                    rebuild = (
+                        mtype == "new_career"
+                        or career_type == "custom" and old_type != "custom"
+                        or old_type == "custom" and career_type != "custom"
+                        or career_type == "stock" and old_type == "modified")
+                    if rebuild:
+                        if career_type == "custom":
+                            room["career"] = game.build_custom_career(
+                                name, player["nickname"],
+                                chart_on=room["chart_on"],
+                                season_length=season_length,
+                                voting_on=bool(voting_on))
+                        else:
+                            room["career"] = game.build_new_career(
+                                name, player["nickname"],
+                                chart_on=room["chart_on"],
+                                season_length=season_length,
+                                career_type=career_type,
+                                voting_on=bool(voting_on))
+                        room["career_mode"] = "new"
+                    else:
+                        current["career_type"] = career_type
+                        current["season_length"] = season_length
+                        current["voting_on"] = bool(voting_on)
+                        current["name"] = name
+                    reset_ready(room)
+                    await broadcast(room)
+
+            elif mtype in ("grid_edit", "custom_grid"):
+                # v1.0.0 item 4: the host saves a grid edit
+                # (Modified / Stock) or the built Custom grid,
+                # pre-career only. Ready Up resets for everyone.
+                if not is_host:
+                    await send_error(ws, "Only the host can edit the grid.")
+                elif room["started"]:
+                    await send_error(ws, "The grid can only be edited before the career starts.")
+                elif not career or room["career_mode"] != "new":
+                    await send_error(ws, "A loaded career's grid is locked.")
+                elif mtype == "custom_grid" \
+                        and career.get("career_type") != "custom":
+                    await send_error(ws, "Switch the career type to Custom first.")
+                else:
+                    if mtype == "grid_edit":
+                        ok, why = game.apply_grid_edit(
+                            career, msg.get("edits") or [])
+                    else:
+                        ok, why = game.apply_custom_grid(
+                            career, msg.get("teams") or [])
+                        if ok:
+                            # The built grid replaces the old one —
+                            # team picks are cleared so everyone
+                            # picks from the saved grid.
+                            for t in career["teams"]:
+                                t["is_ai"] = True
+                                t["owner_player_id"] = None
+                    if not ok:
+                        await send_error(ws, why)
+                    else:
+                        reset_ready(room)
+                        await ws.send_json({"type": "action",
+                                            "action": mtype,
+                                            "ok": True, "message": why})
+                    await broadcast(room)
+
+            elif mtype == "set_ready":
+                # v1.0.0 item 4: Ready Up — every player including
+                # the host must ready up (no override), and a
+                # player needs a team first.
+                if room["started"]:
+                    await send_error(ws, "The career has already started.")
+                elif msg.get("ready") and not team:
+                    await send_error(ws, "Pick a team before readying up.")
+                else:
+                    player["ready"] = bool(msg.get("ready"))
                     await broadcast(room)
 
             elif mtype == "choose_team":
@@ -1129,6 +1256,7 @@ async def ws_endpoint(ws: WebSocket):
                             if not ok:
                                 await send_error(ws, why)
                             else:
+                                reset_ready(room, player["player_id"])
                                 await ws.send_json({"type": "action", "action": "choose_team",
                                                     "ok": True, "message": why})
                                 await broadcast(room)
@@ -1150,6 +1278,7 @@ async def ws_endpoint(ws: WebSocket):
                     if not ok:
                         await send_error(ws, why)
                     else:
+                        reset_ready(room, player["player_id"])
                         await ws.send_json({"type": "action", "action": "leave_team",
                                             "ok": True, "message": why})
                         await broadcast(room)
@@ -1167,6 +1296,12 @@ async def ws_endpoint(ws: WebSocket):
                     if not ok:
                         await send_error(ws, why)
                     else:
+                        if not room["started"]:
+                            # v1.0.0: a custom team makes it a
+                            # Modified career; ready resets.
+                            if career.get("career_type") == "stock":
+                                career["career_type"] = "modified"
+                            reset_ready(room)
                         await ws.send_json({"type": "action", "action": "create_custom_team",
                                             "ok": True, "message": why})
                         await broadcast(room)
@@ -1184,6 +1319,12 @@ async def ws_endpoint(ws: WebSocket):
                     if not ok:
                         await send_error(ws, why)
                     else:
+                        if not room["started"]:
+                            # v1.0.0: a custom team makes it a
+                            # Modified career; ready resets.
+                            if career.get("career_type") == "stock":
+                                career["career_type"] = "modified"
+                            reset_ready(room)
                         await ws.send_json({"type": "action", "action": "create_custom_team",
                                             "ok": True, "message": why})
                         await broadcast(room)
@@ -1213,6 +1354,10 @@ async def ws_endpoint(ws: WebSocket):
                     if not ok:
                         await send_error(ws, why)
                     else:
+                        if not room["started"]:
+                            if career.get("career_type") == "stock":
+                                career["career_type"] = "modified"
+                            reset_ready(room)
                         await ws.send_json({"type": "action", "action": "create_stored_team",
                                             "ok": True, "message": why})
                         await broadcast(room)
@@ -1257,11 +1402,36 @@ async def ws_endpoint(ws: WebSocket):
                 else:
                     without_team = [p for p in room["players"]
                                     if p["connected"] and not my_team_for(room, p["player_id"])]
-                    if not game.human_teams(career):
+                    not_ready = [p for p in room["players"]
+                                 if p["connected"] and not p.get("ready")]
+                    grid_problem = None
+                    if not game.GRID_MIN_TEAMS <= len(career["teams"]) \
+                            <= game.GRID_MAX_TEAMS:
+                        grid_problem = (f"The grid needs "
+                                        f"{game.GRID_MIN_TEAMS}-"
+                                        f"{game.GRID_MAX_TEAMS} teams "
+                                        f"(it has {len(career['teams'])}).")
+                    elif room["career_mode"] == "new":
+                        # Exactly-2-mains validation is for a fresh
+                        # grid; a loaded winter-break career may
+                        # legitimately have empty seats to fill.
+                        for t in career["teams"]:
+                            if not t.get("driver1_id") or not t.get("driver2_id"):
+                                grid_problem = (f"{t['name']} needs exactly "
+                                                "2 main drivers before "
+                                                "the career can start.")
+                                break
+                    if grid_problem:
+                        await send_error(ws, grid_problem)
+                    elif not game.human_teams(career):
                         await send_error(ws, "At least one player needs to pick a team first.")
                     elif without_team:
                         names = ", ".join(p["nickname"] for p in without_team)
                         await send_error(ws, f"Waiting for {names} to pick a team.")
+                    elif not_ready:
+                        # v1.0.0 item 4: Ready Up — no host override.
+                        names = ", ".join(p["nickname"] for p in not_ready)
+                        await send_error(ws, f"Waiting for {names} to ready up.")
                     else:
                         room["started"] = True
                         if career.get("phase") not in ("round", "winter_break"):
@@ -1387,7 +1557,8 @@ async def ws_endpoint(ws: WebSocket):
             elif mtype in ("donate", "propose_relation", "respond_relation",
                            "edit_relation",
                            "break_relation", "set_wanted", "remove_wanted",
-                           "promote_junior_driver", "force_junior_lineup"):
+                           "promote_junior_driver", "force_junior_lineup",
+                           "junior_lineup"):
                 # v0.6: team relationships. Donations, WANTED marks and
                 # junior promotions work any time (round or winter
                 # break); relation proposals / answers are winter-break
@@ -1443,6 +1614,15 @@ async def ws_endpoint(ws: WebSocket):
                             msg.get("junior_driver_id"),
                             (target.get("kind"), target.get("seat")),
                             msg.get("swap_driver_id"))
+                    elif mtype == "junior_lineup":
+                        # v1.0.0 item 1: full junior lineup
+                        # management (swap / replace / add / drop,
+                        # within the junior team and across to the
+                        # parent) — $0.5M bribe per forced move.
+                        ok, why = game.junior_lineup_action(
+                            career, team["id"], msg.get("driver_id"),
+                            msg.get("target_team"), msg.get("target_kind"),
+                            msg.get("target_seat"), msg.get("mode") or "replace")
                     elif mtype == "force_junior_lineup":
                         # v0.9.0 (8): a parent forces a driver into /
                         # out of the junior team — $0.5M bribe paid TO
@@ -1499,7 +1679,7 @@ async def ws_endpoint(ws: WebSocket):
                     elif mtype == "reg_research":
                         ok, why = game.do_reg_research(career, team["id"], msg.get("amount"))
                     elif mtype == "reg_adapt":
-                        # v0.4: adapt unadapted parts ($0.30M/pt); no
+                        # v0.4: adapt unadapted parts ($0.50M/pt since v1.0.0); no
                         # points = adapt everything still unadapted.
                         ok, why = game.do_reg_adapt(career, team["id"], msg.get("points"))
                     elif mtype == "sign_driver":
@@ -1734,12 +1914,12 @@ async def ws_endpoint(ws: WebSocket):
                             await ws.send_json({"type": "cheat_state",
                                                 "cheat": game.cheat_state(career)})
                     elif mtype == "cheat_traits":
-                        # v0.9.5 item 3: edit a team's traits +
-                        # aggression (server-authoritative).
+                        # v1.0.0 item 12: edit a team's bot traits
+                        # (one Primary + Auxiliary, per-trait
+                        # levels; server-authoritative).
                         ok, why = game.cheat_set_traits(
                             career, msg.get("team_id"),
-                            msg.get("traits") or [],
-                            msg.get("aggression", 3))
+                            msg.get("bot_traits"))
                         if not ok:
                             await send_error(ws, why)
                         else:
