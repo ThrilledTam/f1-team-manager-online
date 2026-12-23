@@ -8,8 +8,8 @@ import copy
 import uuid
 
 CUSTOM_COLOURS = [
-    "#e67e22", "#f39c12", "#9b59b6", "#fd79a8", "#B5651D",
-    "#636E72", "#7CB342", "#C3B091", "#E84393", "#827717",
+    "#e67e22", "#f39c12", "#9b59b6", "#fd79a8", "#8B4513",
+    "#2D3436", "#7CB342", "#C3B091", "#AD1457", "#827717",
     # v0.9.0 (9): 5 more, unique RGBs vs the 10 above, vs every grid
     # team colour and every stored-team colour (builder's picks,
     # correctable — Matthew asked for 5 more, no names given):

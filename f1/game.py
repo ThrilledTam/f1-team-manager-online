@@ -874,12 +874,22 @@ def _validate_lineup_plan(career, plan, require_contracts_for):
     require_contracts_for is a set of (team_id, driver_id) pairs
     that must have a contracts entry. Returns (ok, message)."""
     seen = {}
+    # v1.0.1: transferring a driver in the grid editor leaves their
+    # old seat vacant — list every vacancy so the host knows exactly
+    # what to fill before Save can succeed.
+    vacancies = []
+    for team_id, lineup in plan.items():
+        team = get_team(career, team_id)
+        for seat_no, did in ((1, lineup.get("seat1")),
+                             (2, lineup.get("seat2"))):
+            if not did:
+                vacancies.append(
+                    f"{team['name'] if team else 'A team'} Seat {seat_no}")
+    if vacancies:
+        return False, ("Fill the vacant main seat(s) before saving: "
+                       + ", ".join(vacancies) + ".")
     for team_id, lineup in plan.items():
         mains = [lineup.get("seat1"), lineup.get("seat2")]
-        if not all(mains):
-            team = get_team(career, team_id)
-            return False, (f"{team['name'] if team else 'A team'} needs "
-                           "exactly 2 main drivers.")
         if mains[0] == mains[1]:
             return False, "A team's two main drivers must be different."
         contracts = lineup.get("contracts") or {}
@@ -1019,6 +1029,26 @@ def apply_grid_edit(career, edits):
                   f"{career.get('career_type', 'stock').title()}")
 
 
+def custom_team_presets():
+    """v1.0.1: the real teams the Custom builder can add, each with
+    its colour AND current-year stats — the 2026 grid teams carry
+    their real perf / reliability / money; stored teams carry the
+    standard joining setup (perf 150 placeholder, rel 0.90, $6M),
+    exactly as a stored team joining the grid would. The host can
+    still edit every value after adding."""
+    presets = [{
+        "name": t["name"], "colour": t["colour"],
+        "perf": float(t["perf"]), "rel": float(t["rel"]),
+        "money": float(t["money"]),
+    } for t in GRID_2026["teams"]]
+    presets += [{
+        "name": t["name"], "colour": t["colour"],
+        "perf": 150.0, "rel": CUSTOM_TEAM_REL,
+        "money": CUSTOM_TEAM_MONEY,
+    } for t in STORED_TEAMS_2026]
+    return presets
+
+
 def build_custom_career(name, host_nickname, chart_on=True,
                         season_length=16, voting_on=True):
     """v1.0.0 item 4: a clean-slate Custom career — the full 2026
@@ -1099,45 +1129,55 @@ def apply_custom_grid(career, teams_payload):
             if junior_count[supplier_name] > 1:
                 return False, (f"{supplier_name} can only have one "
                                "junior team.")
-    # Resolve / create team identities.
+    # Resolve / create team identities. v1.0.1: a real team added
+    # without explicit colour/stats inherits its preset colour and
+    # current-year stats; values are only WRITTEN to the team once
+    # the whole grid validates, so a rejected save leaves the
+    # career (and the host's draft) exactly as it was.
     pool = {t["name"].lower(): t
             for t in career["teams"] + (career.get("stored_teams") or [])}
+    presets = {p["name"].lower(): p for p in custom_team_presets()}
     teams = []
+    resolved = []
     plan = {}
     require = set()
     for entry in teams_payload:
         name = str(entry["name"]).strip()
         team = pool.get(name.lower())
+        preset = presets.get(name.lower()) or {}
         if team is None:
             team = make_team({
-                "name": name, "colour": entry.get("colour") or "#888888",
+                "name": name,
+                "colour": entry.get("colour") or preset.get("colour")
+                or "#888888",
                 "money": CUSTOM_TEAM_MONEY, "c_wins": 0,
                 "perf": 150.0, "rel": CUSTOM_TEAM_REL,
                 "supplier": None, "sup_stage": 0})
             team["is_custom"] = True
             team["bot_traits"] = seeded_bot_traits_for(team["id"])
-        colour = str(entry.get("colour") or team["colour"])
+        colour = str(entry.get("colour") or preset.get("colour")
+                     or team["colour"])
         if not (len(colour) == 7 and colour.startswith("#")):
             return False, f"{name}'s colour must be a hex colour."
-        team["colour"] = colour
         try:
-            team["perf"] = max(0.0, min(PERF_MAX, float(entry.get("perf"))))
+            perf = max(0.0, min(PERF_MAX, float(
+                entry.get("perf") if entry.get("perf") is not None
+                else preset.get("perf"))))
         except (TypeError, ValueError):
             return False, f"Set {name}'s car performance (0-{int(PERF_MAX)})."
         try:
-            team["rel"] = max(0.5, min(1.0, float(entry.get("rel"))))
+            rel = max(0.5, min(1.0, float(
+                entry.get("rel") if entry.get("rel") is not None
+                else preset.get("rel"))))
         except (TypeError, ValueError):
             return False, f"Set {name}'s reliability (0.50-1.00)."
         try:
-            team["money"] = float(entry.get("money")
-                                  if entry.get("money") is not None
-                                  else CUSTOM_TEAM_MONEY)
+            money = float(entry.get("money")
+                          if entry.get("money") is not None
+                          else preset.get("money", CUSTOM_TEAM_MONEY))
         except (TypeError, ValueError):
             return False, f"{name}'s starting money must be a number."
-        team["is_ai"] = True
-        team["owner_player_id"] = None
-        team["points"] = 0
-        team["points_kept"] = 0
+        resolved.append((colour, perf, rel, money))
         teams.append(team)
         plan[team["id"]] = {
             "seat1": entry.get("seat1"), "seat2": entry.get("seat2"),
@@ -1158,8 +1198,17 @@ def apply_custom_grid(career, teams_payload):
     if not ok:
         career["teams"] = old_teams
         return False, why
-    # Relations + apply.
+    # Relations + apply (values resolved above land only now).
     name_to_team = {t["name"]: t for t in teams}
+    for (colour, perf, rel, money), team in zip(resolved, teams):
+        team["colour"] = colour
+        team["perf"] = perf
+        team["rel"] = rel
+        team["money"] = money
+        team["is_ai"] = True
+        team["owner_player_id"] = None
+        team["points"] = 0
+        team["points_kept"] = 0
     for entry, team in zip(teams_payload, teams):
         stage = int(entry.get("sup_stage") or 0)
         supplier = name_to_team.get(entry.get("supplier_name") or "")
@@ -11031,6 +11080,13 @@ def public_state(career, chart_on, viewer_team_id=None):
         "id": t["id"], "name": t["name"], "colour": t["colour"],
         "c_wins": t.get("c_wins", 0), "is_custom": bool(t.get("is_custom")),
     } for t in (career.get("stored_teams") or [])]
+    # v1.0.1: the Custom builder's real-team presets (colour +
+    # current-year stats) — only while a Custom grid is being built
+    # pre-career, so preset perf never leaks into a running career.
+    if (career.get("career_type") == "custom"
+            and not career.get("season_index")
+            and not career.get("race_history")):
+        state["custom_presets"] = custom_team_presets()
     # v0.9.3 (2): the end-of-season prize money by constructors'
     # position (index 0 = P1), computed server-side from the same
     # formula end_of_season pays — the Standings tab's Projected

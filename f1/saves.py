@@ -14,7 +14,11 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-SAVE_VERSION = 25  # v1.0.0: bot traits revamped (one Primary +
+SAVE_VERSION = 26  # v1.0.1: team colours reverted to pre-v1.0.0
+# (except Ford / Hispano-Suiza / Bugatti, which keep the v1.0.0
+# colours); old saves without career_type are Stock only when the
+# untouched 2026 grid proves it, else Modified. v1.0.0: bot traits
+# revamped (one Primary +
 # Auxiliary traits, per-trait levels — existing saves re-randomise),
 # too-dark team colours brightened (existing careers recoloured),
 # car perf ceiling 400 -> 500 (perf clamped), research gross pools,
@@ -681,10 +685,16 @@ def migrate_save(doc):
         "#AD1457": "#E84393",
     }
     for team in (doc.get("teams") or []) + (doc.get("stored_teams") or []):
-        if team.get("name") in _recolour_by_name:
-            team["colour"] = _recolour_by_name[team["name"]]
-        elif str(team.get("colour") or "").upper() in _recolour_by_hex:
-            team["colour"] = _recolour_by_hex[str(team["colour"]).upper()]
+        # v1.0.1: the v25 brightening only runs on a pre-v25 save —
+        # re-running it on a v25 save would overwrite a colour the
+        # player customised in v1.0.0 before the v26 revert below
+        # gets to check it.
+        if _incoming_version < 25:
+            if team.get("name") in _recolour_by_name:
+                team["colour"] = _recolour_by_name[team["name"]]
+            elif str(team.get("colour") or "").upper() in _recolour_by_hex:
+                team["colour"] = _recolour_by_hex[
+                    str(team["colour"]).upper()]
         # Perf ceiling 400 -> 500: existing perf values are kept,
         # only clamped into the new range (headroom is the point).
         try:
@@ -720,9 +730,58 @@ def migrate_save(doc):
         if _counts[tid] <= 5:
             _kept.append(notice)
     doc["team_notices"] = list(reversed(_kept))
-    # Lobby career setup: an old save is a Modified career (its
-    # grid is whatever it is), 2026 preset, voting On.
-    doc.setdefault("career_type", "modified")
+    # v1.0.1 (save v26): colours reverted to pre-v1.0.0 — Matthew
+    # found the brightened set drifted too far from the true
+    # colours (Red Bull looked like Williams). Ford, Hispano-Suiza
+    # and Bugatti KEEP their v1.0.0 colours. A team is only
+    # recoloured when its colour is exactly the v1.0.0 hex for that
+    # identity (or exactly a brightened custom preset hex), so a
+    # colour the player customised to something else is untouched.
+    if _incoming_version < 26:
+        _revert_by_name = {
+            "Red Bull": ("#4361EE", "#145984"),
+            "Alfa Romeo": ("#C1121F", "#9B0000"),
+            "Jaguar": ("#00A878", "#00503F"),
+            "Peugeot": ("#B565D8", "#7A1FA2"),
+            "Rolls-Royce": ("#9D4EDD", "#4A235A"),
+        }
+        _revert_by_hex = {
+            "#B5651D": "#8B4513", "#636E72": "#2D3436",
+            "#E84393": "#AD1457",
+        }
+        for team in (doc.get("teams") or []) \
+                + (doc.get("stored_teams") or []):
+            colour = str(team.get("colour") or "").upper()
+            pair = _revert_by_name.get(team.get("name"))
+            if pair and colour == pair[0]:
+                team["colour"] = pair[1]
+            elif colour in _revert_by_hex:
+                team["colour"] = _revert_by_hex[colour]
+    # Lobby career setup fields. v1.0.1: an old save (no
+    # career_type) is Stock only when that is provable — still in
+    # its first season (2026, no races run) with the grid signature
+    # exactly the untouched Stock grid and no custom team. Anything
+    # else (later seasons, joins/leaves, edited lineups) cannot be
+    # told apart from a Modified start, so it defaults to Modified
+    # (Matthew's rule). A save that carries career_type keeps it —
+    # a career that started Stock stays Stock in later seasons.
+    if "career_type" not in doc:
+        _stock = False
+        if (doc.get("year") == 2026
+                and not doc.get("season_index")
+                and not doc.get("race_history")
+                and not any(t.get("is_custom")
+                            for t in doc.get("teams") or [])):
+            try:
+                from .game import (career_grid_signature
+                                   as _career_grid_signature,
+                                   stock_grid_signature
+                                   as _stock_grid_signature)
+                _stock = (_career_grid_signature(doc)
+                          == _stock_grid_signature())
+            except Exception:
+                _stock = False
+        doc["career_type"] = "stock" if _stock else "modified"
     doc.setdefault("career_year", 2026)
     doc.setdefault("voting_on", True)
     # v0.7.2: a document that has been through every migration step
