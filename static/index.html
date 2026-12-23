@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>F1 Team Manager Online — v1.0.0</title>
+<title>F1 Team Manager Online — v1.0.1</title>
 <style>
   * { box-sizing: border-box; }
   html, body { overflow-x: hidden; }
@@ -53,7 +53,10 @@
   /* v1.0.0 item 7: the tuning line — 7 circular buttons, labels
      above, driver surnames on the sides. */
   .tuning-line { display:flex; align-items:center; gap:10px; margin:10px 0; flex-wrap:wrap; }
-  .tuning-side { font-weight:700; text-transform:uppercase; }
+  .tuning-side { font-weight:700; text-transform:uppercase;
+    display:flex; flex-direction:column; align-items:center; line-height:1.15; }
+  .tuning-side .tuning-first { font-size:12px; font-weight:400;
+    text-transform:none; }
   .tuning-btns { display:flex; gap:8px; flex:1; justify-content:space-between; min-width:280px; }
   .tuning-btn-wrap { display:flex; flex-direction:column; align-items:center; gap:2px; }
   .tuning-btn-wrap .tuning-num { font-size:12px; color:#8b949e; font-weight:700; }
@@ -336,7 +339,7 @@
 
 <!-- ================= HOME ================= -->
 <div id="screen-home">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v1.0.0</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v1.0.1</span></h1>
   <p class="note">A clean online rebuild of the PyCharm F1 team-manager game. Create a room,
   pick a team, manage it through the season — and race your friends at the same time.</p>
   <div class="card">
@@ -368,14 +371,6 @@
       <p><label><input type="checkbox" id="set-song-popup-home" checked> Show the "now playing" song pop-up</label></p>
       <p class="note">Career year: 2026. The 2027 preset comes in a later update.</p>
     </div>
-  </div>
-  <div class="card" id="home-continue">
-    <h2 style="margin-top:0">Continue a saved career</h2>
-    <p class="note">Pick a save on this server to start a room with that career loaded — friends join by the room code/link as usual. Server saves are wiped when the free server restarts, so keep an Export as your durable copy.</p>
-    <div id="home-saves-list"><p class="note">Loading saves…</p></div>
-    <p><button id="btn-refresh-home-saves" class="secondary">Refresh saves</button>
-    &nbsp;·&nbsp; <label class="note">Import a save file: <input type="file" id="import-file-home" accept=".json,application/json"></label></p>
-    <div id="home-import-next"></div>
   </div>
   <div id="home-err"></div>
 </div>
@@ -426,7 +421,8 @@
       <p id="career-summary"></p>
       <p>
         <button id="btn-import" class="secondary">📂 Import / load a saved career</button>
-        <span class="note">Loading a save locks the setup above.</span>
+        <button id="btn-unload-career" class="secondary hidden">↩️ Back to a fresh Stock grid</button>
+        <span class="note" id="import-note">Loading a save locks the setup above.</span>
       </p>
       <div id="lobby-import-next"></div>
       <h3>Pick your team</h3>
@@ -732,7 +728,7 @@
 
 <!-- ================= MENU (v0.7.4) ================= -->
 <div id="screen-cheats" class="hidden">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v1.0.0</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v1.0.1</span></h1>
   <p><button id="btn-cheats-back" class="secondary">← Back</button></p>
   <p><label><input type="checkbox" id="cheat-custom-retirements"> Custom Driver Retirements</label> <span class="note">When ON, only drivers you toggle retire at season end — normal retirements are off. Turning it OFF clears every driver toggle.</span></p>
   <p><label><input type="checkbox" id="cheat-custom-team-retirements"> Custom Team Retirements</label> <span class="note">When ON, no team leaves the sport by itself — automatic team leaving is off and only cheats force-leave applies. Players can still choose to leave in the winter break.</span></p>
@@ -758,7 +754,7 @@ const $ = id => document.getElementById(id);
 // CUSTOM_COLOURS (v1.0.0 item 9: the three too-dark presets were
 // brightened so none blends into the dark background). Exposed on
 // window.F1UI for the tests.
-const TEAM_COLOURS = ["#e67e22","#f39c12","#9b59b6","#fd79a8","#B5651D","#636E72","#7CB342","#C3B091","#E84393","#827717","#00B8A9","#A29BFE","#FAB1A0","#FFEAA7","#6C5CE7"];
+const TEAM_COLOURS = ["#e67e22","#f39c12","#9b59b6","#fd79a8","#8B4513","#2D3436","#7CB342","#C3B091","#AD1457","#827717","#00B8A9","#A29BFE","#FAB1A0","#FFEAA7","#6C5CE7"];
 let customTeamColour = TEAM_COLOURS[0];
 /* v0.9.2 (1): the stored-team slot-grid picks (lobby custom-team
    form + winter-break join form) and the cheats force join/leave
@@ -777,6 +773,7 @@ let lastRound = null, lastPhase = null, viewingGP = null, viewingSeason = null, 
    editingTeamId = the team whose Edit pop-up is open;
    customDraft = the Custom builder's team list being built. */
 let lobbyEditMode = false, gridDraft = null, editingTeamId = null;
+let pendingGridSave = false;
 let customDraft = null, customEditingIdx = null;
 /* v1.0.0 item 2: cheats folders the player has opened — reset to
    all-closed every time the cheats menu opens. */
@@ -816,31 +813,12 @@ let wbPickSig = "";
    History-tab visit and reset to checked whenever the tab is
    entered. */
 let histRecentOnly = true;
+/* v1.0.1: Retirement Rumours (Media & Rumours tab) — open state
+   and last list survive tab re-renders. */
+let retirementRumoursOpen = false, retirementRumoursHtml = "";
 let wbRoundSeen = 0;
-/* v0.4: "Continue a saved career" on the home screen — the saves
-   list comes from the HTTP endpoint (no room is needed yet). */
-async function refreshHomeSaves(){
-  const box = $("home-saves-list");
-  if(!box) return;
-  try{
-    const r = await fetch("/api/saves");
-    const j = await r.json();
-    const saves = j.saves || [];
-    box.innerHTML = saves.length ? saves.map(s =>
-      `<div class="bar-row"><b>${esc(s.name)}</b><span class="note">${s.year} · Season ${s.season_index + 1} · Round ${s.round} · saved ${String(s.saved_at || "").slice(0, 10)}</span>` +
-      `<button data-continue="${s.save_id}">Continue</button></div>`).join("")
-      : `<p class="note">No saves on this server yet. (Server saves are wiped when the free server restarts — Export is the durable copy.)</p>`;
-    box.querySelectorAll("[data-continue]").forEach(b => b.onclick = () => {
-      if(joinPending) return;
-      joinPending = true;
-      const n = $("home-nick").value.trim() || "Player";
-      send({type:"create_from_save", save_id: b.dataset.continue, nickname: n});
-    });
-  }catch(e){
-    box.innerHTML = `<p class="note">Could not load saves.</p>`;
-  }
-}
-
+/* v1.0.1: no "Continue a saved career" on the main menu —
+   loading a career happens inside a room lobby only. */
 /* ---- v0.3.1 minimizable pop-ups ----
    Every pop-up — the full-GP view, the contract picker, confirm
    dialogs, and the home settings panel — gets a minimize ("—") and
@@ -1144,7 +1122,7 @@ function renderOverlayBody(p){
     key = `grid-team:${t.id}:${JSON.stringify(lineup)}`;
     if(p.bodyKey === key) return;
     html = `<p><b style="color:${t.colour}">${esc(t.name)}</b>
-      <span class="note">Swap drivers within the team, drop a driver (then pick a replacement for the seat), add/remove T&R and Academy drivers, edit salaries and contract lengths. Changes apply when you press Save below the team table.</span></p>
+      <span class="note">Swap drivers within the team (including T&R ⇄ main seat), drop a driver, or pick a driver from another team — their old seat becomes vacant and must be filled before Save succeeds. Add/remove T&R and Academy drivers, edit salaries and contract lengths. Changes apply when you press Save below the team table; a rejected save keeps your draft.</span></p>
       ${lineupEditorHtml(lineup)}
       <p><button data-grid-team-done>Done</button></p>`;
   } else if(p.id === "custom-team-edit"){
@@ -1226,10 +1204,13 @@ function openInfo(title, message){
     `<p>${esc(message)}</p><p><button data-confirm-no>OK</button></p>`;
   syncBackdrop();
 }
-function openConfirm(title, message, onYes){
+function openConfirm(title, message, onYes, onNo){
   const p = openOverlay("confirm", title);
   p.message = message; p.onConfirm = onYes; p.bodyKey = "confirm:" + (++confirmSeq);
-  p.onClose = null;
+  // v1.0.1: cancelling (Cancel / Escape / backdrop) can undo the
+  // control change that opened the dialog; Yes closes silently so
+  // onNo never fires on the confirm path.
+  p.onClose = onNo || null;
   p.el.querySelector(".ov-body").innerHTML =
     `<p>${esc(message)}</p><p><button data-confirm-yes>Yes</button> <button class="secondary" data-confirm-no>Cancel</button></p>`;
   syncBackdrop();
@@ -1460,6 +1441,19 @@ $("ov-root").addEventListener("click", e => {
       refreshLineupPopup(); }
     return;
   }
+  const lswapTr = e.target.closest("[data-lineup-swap-tr]");
+  if(lswapTr){
+    const lineup = lineupOf();
+    if(lineup){ readLineupEditor(lineup);
+      const [did, seatNo] = lswapTr.dataset.lineupSwapTr.split(":");
+      const seatKey = seatNo === "1" ? "seat1" : "seat2";
+      const outgoing = lineup[seatKey];
+      lineup.tr = (lineup.tr || []).filter(x => x !== did);
+      if(outgoing) lineup.tr.push(outgoing);
+      lineup[seatKey] = did;
+      refreshLineupPopup(); }
+    return;
+  }
   const lremove = e.target.closest("[data-lineup-remove]");
   if(lremove){
     const lineup = lineupOf();
@@ -1475,6 +1469,7 @@ $("ov-root").addEventListener("click", e => {
     const kind = ladd.dataset.lineupAdd;
     const sel = $("lineup-add-" + kind);
     if(lineup && sel && sel.value){ readLineupEditor(lineup);
+      claimDriverInDraft(sel.value, lineup, kind);
       lineup[kind] = lineup[kind] || [];
       if(!lineup[kind].includes(sel.value)) lineup[kind].push(sel.value);
       refreshLineupPopup(); }
@@ -2049,23 +2044,23 @@ const PANEL_BG = "#161b22";
    the palette. Correctable — Matthew asked for the standard
    colours and will say if any look off. */
 const HISTORIC_TEAM_COLOURS = {
-  "Red Bull": "#4361EE", "Ferrari": "#D52F38", "McLaren": "#EF9B33",
+  "Red Bull": "#145984", "Ferrari": "#D52F38", "McLaren": "#EF9B33",
   "Mercedes": "#75F1D3", "Williams": "#3267D4", "Aston Martin": "#4B9774",
   "Alpine": "#479FE2", "Alpine F1 Team": "#479FE2",
   "Haas": "#D5D7D8", "Haas F1 Team": "#D5D7D8",
   "Racing Bulls": "#7091F8", "RB F1 Team": "#7091F8", "RB": "#7091F8",
   "Audi": "#EB4526", "Cadillac": "#AAAAAD",
-  "Sauber": "#52E252", "Renault": "#FFF500", "Alfa Romeo": "#C1121F",
-  "AlphaTauri": "#B8C4CE", "Toro Rosso": "#4D7CFE",
+  "Sauber": "#52E252", "Renault": "#FFF500", "Alfa Romeo": "#9B0000",
+  "AlphaTauri": "#8B949E", "Toro Rosso": "#1B2A6B",
   "Racing Point": "#F596C8", "Force India": "#F596C8",
-  "Lotus": "#C8A951", "Lotus F1": "#C8A951", "Caterham": "#00B36B",
+  "Lotus": "#C8A951", "Lotus F1": "#C8A951", "Caterham": "#006B3F",
   "Marussia": "#D21034", "Manor Marussia": "#D21034",
-  "HRT": "#FFC300", "Virgin": "#FF3B30",
-  "Benetton": "#4FC3E8", "BAR": "#E5383B", "Jordan": "#B7C400",
+  "HRT": "#FFC300", "Virgin": "#D00000",
+  "Benetton": "#4FC3E8", "BAR": "#A6192E", "Jordan": "#B7C400",
   "Arrows": "#FF6600", "Minardi": "#5B7FA6", "Prost": "#1B9AAA",
-  "Jaguar": "#00A878", "Toyota": "#EB0A1E", "Honda": "#D6336C",
+  "Jaguar": "#00503F", "Toyota": "#EB0A1E", "Honda": "#D6336C",
   "BMW Sauber": "#0090D9", "Super Aguri": "#FF6B5B",
-  "Spyker": "#E85D04", "MF1": "#D6336C", "Spyker MF1": "#E85D04",
+  "Spyker": "#E85D04", "MF1": "#7B1E3B", "Spyker MF1": "#E85D04",
   "Brawn": "#C6D92E",
 };
 const historicTeamColours = HISTORIC_TEAM_COLOURS;
@@ -2722,7 +2717,7 @@ function connect(){
       // behind (e.g. "Your empty seats: 2" after a signing). Re-render
       // the current screen now that myTeam is fresh.
       renderAll();
-    } else if(m.type === "rumours"){ const box = $("rumours-box"); if(box){ let lastCat = null; const rows = (m.rumours || []).map(r => { const tm = room.career ? anyTeamByIdOrName(null, r.team) : null; const head = (r.category && r.category !== lastCat) ? `<tr><th colspan="4" style="text-align:left">${esc(r.category)}</th></tr>` : ""; lastCat = r.category || lastCat; return head + `<tr><td>${driverNameHtml(r.driver, tm ? tm.colour : null, 0, false, null, r.gender)}</td><td>${tm ? teamNameHtml(tm) : esc(r.team)}</td><td>${r.age}</td><td>${r.chance}%</td></tr>`; }).join(""); box.innerHTML = rows ? `<div class="table-scroll"><table><tr><th>Driver</th><th>Team</th><th>Age</th><th>Retire chance</th></tr>${rows}</table></div>` : `<p class="note">No driver is likely to retire — every driver is under 30 or in a good position.</p>`; }
+    } else if(m.type === "rumours"){ let lastCat = null; const rows = (m.rumours || []).map(r => { const tm = room.career ? anyTeamByIdOrName(null, r.team) : null; const head = (r.category && r.category !== lastCat) ? `<tr><th colspan="4" style="text-align:left">${esc(r.category)}</th></tr>` : ""; lastCat = r.category || lastCat; return head + `<tr><td>${driverNameHtml(r.driver, tm ? tm.colour : null, 0, false, null, r.gender)}</td><td>${tm ? teamNameHtml(tm) : esc(r.team)}</td><td>${r.age}</td><td>${r.chance}%</td></tr>`; }).join(""); retirementRumoursHtml = (rows ? `<div class="table-scroll"><table><tr><th>Driver</th><th>Team</th><th>Age</th><th>Retire chance</th></tr>${rows}</table></div>` : `<p class="note">No driver is likely to retire — every driver is under 30 or in a good position.</p>`) + `<p class="note">Retirement chance starts at age 30 and rises gently with age — but a driver in a better position is less likely to go: performing well, scoring a big share of the team's points, in a frontrunning car, with a high reputation, or in a team on the way up. There is no maximum retirement age — a driver still performing at 50+ stays.</p>`; const box = $("rumours-box"); if(box) box.innerHTML = retirementRumoursHtml;
     } else if(m.type === "gate"){ openInfo("Cannot advance yet", m.message);
     } else if(m.type === "popup"){ openInfo(m.title || "Notice", m.message);
     } else if(m.type === "season_detail"){ seasonDetail = m.detail; viewingSeason = m.detail.year; syncOverlays();
@@ -2733,6 +2728,14 @@ function connect(){
       // v0.7.4: a note saved — clear the add box and close any open
       // edit; the broadcast that follows re-renders the grid.
       if(m.action === "save_note" && m.ok){ const inp = $("note-text"); if(inp) inp.value = ""; editingNoteId = null; }
+      if(m.action === "grid_edit" && m.ok && pendingGridSave){
+        pendingGridSave = false;
+        lobbyEditMode = false;
+        gridDraft = null;
+        closePopup("grid-team", {silent: true});
+        editingTeamId = null;
+        if(room && !room.started) renderLobby();
+      }
     } else if(m.type === "error"){ joinPending = false; showErr(room && room.started ? "game-err" : (room ? "lobby-err" : "home-err"), m.message);
     } else if(m.type === "kicked"){ alert(m.message); location.reload(); }
   };
@@ -2935,6 +2938,11 @@ function renderLobby(){
     $("career-summary").textContent = `${c.name} — ${c.year}, ${(c.career_type || "stock").replace(/^./, x => x.toUpperCase())}, ${seasonLen(c)} rounds/season, voting ${c.voting_on === false ? "Off" : "On"}, ${c.teams.length} teams` +
       (loaded ? " (loaded career)" : "");
   }
+  // v1.0.1: host can unload a loaded career back to Stock.
+  $("btn-unload-career").classList.toggle("hidden", !(isHost && loaded));
+  $("import-note").textContent = loaded
+    ? "Loaded career — setup locked. Changed your mind? Go back to a fresh Stock grid."
+    : "Loading a save locks the setup above.";
   renderTeamList();
   renderCustomBuilder();
   // Edit / Save / Ready / Start.
@@ -3098,7 +3106,7 @@ function driverOptionLabel(d){
 function driverSelectHtml(id, selectedId, allowEmpty){
   const opts = poolDrivers().map(d =>
     `<option value="${d.id}" ${d.id === selectedId ? "selected" : ""}>${esc(driverOptionLabel(d))}</option>`).join("");
-  return `<select id="${id}">${allowEmpty ? `<option value="">— pick a replacement —</option>` : ""}${opts}</select>`;
+  return `<select id="${id}">${allowEmpty ? `<option value="">— vacant — pick a driver —</option>` : ""}${opts}</select>`;
 }
 /* One team's lineup editor (shared by the grid Edit pop-up and
    the Custom builder): main seats, T&R list, Academy list, and
@@ -3117,8 +3125,13 @@ function lineupEditorHtml(lineup){
   };
   const listRows = (ids, kind) => (ids || []).map(did => {
     const d = driverById(did);
-    return d ? `<div class="bar-row"><span style="min-width:170px">${esc(d.name)} (${d.age})</span>
-      <button class="secondary" data-lineup-remove="${kind}:${did}">Drop</button></div>` : "";
+    if(!d) return "";
+    // v1.0.1: clean one-action T&R <-> Main swap.
+    const swapBtns = kind === "tr"
+      ? `<button class="secondary" data-lineup-swap-tr="${did}:1">⇄ Swap with Seat 1</button>
+         <button class="secondary" data-lineup-swap-tr="${did}:2">⇄ Swap with Seat 2</button>` : "";
+    return `<div class="bar-row"><span style="min-width:170px">${esc(d.name)} (${d.age})</span>
+      ${swapBtns}<button class="secondary" data-lineup-remove="${kind}:${did}">Drop</button></div>`;
   }).join("");
   const mainIds = [lineup.seat1, lineup.seat2].filter(Boolean);
   return `
@@ -3138,11 +3151,34 @@ function lineupEditorHtml(lineup){
     <p class="note">Added drivers need a contract length before Save is allowed.</p>
     ${mainIds.concat(lineup.tr || []).map(contractRow).join("")}`;
 }
+/* v1.0.1: a driver can never be duplicated in a draft. Claiming a
+   driver for one slot removes them from wherever else they sat in
+   the draft — a main seat they leave becomes VACANT (the host must
+   fill it before Save succeeds), a T&R/Academy list just loses
+   them. Works across the grid-edit draft and the Custom draft. */
+function draftLineups(){
+  if(editingTeamId && gridDraft) return Object.values(gridDraft);
+  if(customDraft) return customDraft;
+  return [];
+}
+function claimDriverInDraft(did, keepLineup, keepSlot){
+  if(!did) return;
+  draftLineups().forEach(l => {
+    if(l.seat1 === did && !(l === keepLineup && keepSlot === "seat1")) l.seat1 = null;
+    if(l.seat2 === did && !(l === keepLineup && keepSlot === "seat2")) l.seat2 = null;
+    if(!(l === keepLineup && keepSlot === "tr"))
+      l.tr = (l.tr || []).filter(x => x !== did);
+    if(!(l === keepLineup && keepSlot === "academy"))
+      l.academy = (l.academy || []).filter(x => x !== did);
+  });
+}
 function readLineupEditor(lineup){
   const seat1 = ($("lineup-seat1") || {}).value || null;
   const seat2 = ($("lineup-seat2") || {}).value || null;
   if(seat1 !== undefined) lineup.seat1 = seat1 || null;
   if(seat2 !== undefined) lineup.seat2 = seat2 || null;
+  claimDriverInDraft(lineup.seat1, lineup, "seat1");
+  claimDriverInDraft(lineup.seat2, lineup, "seat2");
   lineup.contracts = lineup.contracts || {};
   document.querySelectorAll("[data-contract-salary]").forEach(inp => {
     const did = inp.dataset.contractSalary;
@@ -3188,21 +3224,33 @@ function saveGridEdit(){
   if(!gridDraft){ lobbyEditMode = false; renderLobby(); return; }
   const edits = Object.keys(gridDraft).map(teamId =>
     Object.assign({team_id: teamId}, gridDraft[teamId]));
+  // v1.0.1: the draft (and Edit mode) survive a rejected save —
+  // they are only cleared when the server confirms the save, so a
+  // vacancy / unfilled contract length can be fixed in place.
+  pendingGridSave = true;
   send({type: "grid_edit", edits});
-  lobbyEditMode = false;
-  gridDraft = null;
-  closePopup("grid-team", {silent: true});
-  editingTeamId = null;
 }
 
 /* The Custom clean-slate builder (host only): a draft list of
    teams, each editable in a pop-up, saved as one grid. */
+function customPresetFor(name){
+  const presets = (room.career && room.career.custom_presets) || [];
+  return presets.find(p => p.name.toLowerCase()
+    === String(name || "").trim().toLowerCase()) || null;
+}
 function customDraftFromCareer(){
   const c = room.career;
-  return c.teams.map(t => Object.assign({
-    name: t.name, colour: t.colour, perf: 150, rel: 0.9, money: 6,
-    supplier_name: t.supplier_name || null, sup_stage: t.sup_stage || 0,
-  }, lineupFromTeam(t)));
+  return c.teams.map(t => {
+    // v1.0.1: a real team brings its colour + current-year stats.
+    const preset = customPresetFor(t.name) || {};
+    return Object.assign({
+      name: t.name, colour: preset.colour || t.colour,
+      perf: preset.perf !== undefined ? preset.perf : 150,
+      rel: preset.rel !== undefined ? preset.rel : 0.9,
+      money: preset.money !== undefined ? preset.money : 6,
+      supplier_name: t.supplier_name || null, sup_stage: t.sup_stage || 0,
+    }, lineupFromTeam(t));
+  });
 }
 function renderCustomBuilder(){
   const box = $("custom-builder");
@@ -3226,7 +3274,7 @@ function renderCustomBuilder(){
       <button class="danger" data-custom-remove="${i}">Remove</button></div>`;
   }).join("");
   box.innerHTML = `<h3>Build the custom grid (${customDraft.length}/8–12 teams)</h3>
-    <p class="note">Add teams (real stored/grid teams or fully custom), pick their drivers from the 2026 pool, set relations and car perf/reliability. Every team needs exactly 2 main drivers; added drivers need a contract length. Saving clears team picks — everyone picks from the saved grid, then Ready Up.</p>
+    <p class="note">Add teams (real stored/grid teams bring their colour and current-year stats with them; fully custom teams start blank), pick their drivers from the 2026 pool, set relations and car perf/reliability. Every team needs exactly 2 main drivers; added drivers need a contract length. Saving clears team picks — everyone picks from the saved grid, then Ready Up.</p>
     ${rows || `<p class="note">No teams yet.</p>`}
     <button id="btn-custom-add-team" class="secondary">＋ Add team</button>
     <button id="btn-custom-save">💾 Save custom grid</button>`;
@@ -3329,27 +3377,12 @@ function refreshSaves(){
     .catch(() => { /* leave the current list up */ });
 }
 /* v0.4.2: after a successful import, show the imported save with a
-   clear next step. With no room (home screen) the step is "Create
-   room with this save" — one click creates a room with the career
-   loaded. Inside a room (lobby) the step is "Load this save into
-   this room". The saves lists are re-fetched over HTTP right away,
-   so the imported save appears immediately (no stale "No saves
-   yet"). */
+   clear next step: "Load this save into this room". The saves
+   lists are re-fetched over HTTP right away, so the imported save
+   appears immediately (no stale "No saves yet"). v1.0.1: imports
+   only happen inside a room — the main menu has no save section. */
 function showImportNextStep(meta){
   const label = `${esc(meta.name)} — ${meta.year} · Season ${(meta.season_index || 0) + 1} · Round ${meta.round}`;
-  const homeBox = $("home-import-next");
-  if(homeBox && !room){
-    homeBox.innerHTML = `<div class="ok"><b>Imported: ${label} ✓</b><br>
-      <button data-create-from-save="${meta.save_id}">▶ Create room with this save</button>
-      <button class="secondary" data-dismiss-import>Dismiss</button></div>`;
-    homeBox.querySelector("[data-create-from-save]").onclick = e => {
-      if(joinPending) return;
-      joinPending = true;
-      const n = $("home-nick").value.trim() || "Player";
-      send({type:"create_from_save", save_id: e.target.dataset.createFromSave, nickname: n});
-    };
-    homeBox.querySelector("[data-dismiss-import]").onclick = () => { homeBox.innerHTML = ""; };
-  }
   const lobbyBox = $("lobby-import-next");
   if(lobbyBox && room){
     lobbyBox.innerHTML = `<div class="ok"><b>Imported: ${label} ✓</b><br>
@@ -3363,7 +3396,7 @@ async function importFile(file, box){
   const fd = new FormData(); fd.append("file", file);
   const r = await fetch("/api/import", {method:"POST", body: fd});
   const j = await r.json();
-  if(r.ok){ showOk(box, "Imported save: " + j.save.name); refreshSaves(); refreshHomeSaves(); showImportNextStep(j.save); }
+  if(r.ok){ showOk(box, "Imported save: " + j.save.name); refreshSaves(); showImportNextStep(j.save); }
   else showErr(box, j.error || "Import failed.");
 }
 
@@ -4771,9 +4804,15 @@ function renderTabs(){
       const left = leftIsSeat1 ? seat1 : seat2;
       const right = leftIsSeat1 ? seat2 : seat1;
       const tun = mt.tuning || 0;
-      const sideHtml = d => d
-        ? `<span class="tuning-side" style="color:${mt.colour}">${esc(splitName(d.name).last)}</span>`
-        : `<span class="tuning-side">—</span>`;
+      // v1.0.1: first name directly above the surname, so e.g.
+      // Charles Leclerc and Arthur Leclerc are tellable apart.
+      const sideHtml = d => {
+        if(!d) return `<span class="tuning-side">—</span>`;
+        const parts = splitName(d.name);
+        return `<span class="tuning-side" style="color:${mt.colour}">` +
+          (parts.first ? `<span class="tuning-first">${esc(parts.first)}</span>` : "") +
+          `<span>${esc(parts.last)}</span></span>`;
+      };
       const btns = [0, 1, 2, 3, 4, 5, 6].map(i => {
         const favourLeft = 3 - i;
         const value = leftIsSeat1 ? favourLeft : -favourLeft;
@@ -4788,9 +4827,12 @@ function renderTabs(){
       tunLine.querySelectorAll("[data-tuning]").forEach(b => b.onclick = () =>
         send({type:"tuning", value: parseInt(b.dataset.tuning, 10)}));
       if(tunLabel){
+        // v1.0.1: name BOTH the favoured and the hindered driver.
+        const favoured = tun > 0 ? seat1 : seat2;
+        const hindered = tun > 0 ? seat2 : seat1;
         tunLabel.textContent = tun === 0
-          ? "Tuning 0 — no driver favoured. Tap a circle toward the driver you favour."
-          : `Tuning ${tun > 0 ? "+" : ""}${tun} — favours ${tun > 0 ? (seat1 ? seat1.name : "Seat 1") : (seat2 ? seat2.name : "Seat 2")}.`;
+          ? "Tuning 0 — balanced: neither driver favoured or hindered. Tap a circle toward the driver you favour."
+          : `Tuning ${tun > 0 ? "+" : ""}${tun} — favours ${favoured ? favoured.name : "one driver"} · hinders ${hindered ? hindered.name : "the other driver"}.`;
       }
     } else {
       tunLine.innerHTML = `<p class="note">Pick a team to set tuning.</p>`;
@@ -5255,13 +5297,10 @@ function renderTabs(){
   // (The full-GP view is an overlay pop-up now — clicking a cell
   // sets viewingGP and syncOverlays opens the panel; the "Back to
   // history" button inside it is wired by the #ov-root delegation.)
-  // v0.8.0: History keeps race + champion history; transfers,
-  // retirement rumours and the new media feed live in Media &
-  // Rumours. Every section is collapsible.
-  // v1.0.0 item 8: Driver Transfers (default OPEN) above Rumours
-  // (default CLOSED) in the History tab. The transfers/rumours
-  // HTML is built just below and appended here.
-  $("history-box").innerHTML = `<details open><summary>Race history</summary>${hist}</details><details open><summary>Champion history</summary>${champs}</details><div id="history-transfers"></div>`;
+  // v1.0.1: History keeps race + champion history only. Driver
+  // Transfers, Media Rumours and Retirement Rumours all live in
+  // the Media & Rumours tab (in that order).
+  $("history-box").innerHTML = `<details open><summary>Race history</summary>${hist}</details><details open><summary>Champion history</summary>${champs}</details>`;
   // v0.8.0: the media feed — newest first, PlanetF1-style rumours
   // (some true, some not), plus transfers and retirement rumours.
   const media = [...(c.media_rumours || [])].reverse();
@@ -5278,13 +5317,19 @@ function renderTabs(){
     const label = typeof t === "string" ? "" : (t.label || "");
     return `<div>${styleNames(text)}${label ? ` <span class="note">(${esc(label)})</span>` : ""}</div>`;
   }).join("");
-  $("media-box").innerHTML = `<details open><summary>Media rumours</summary>${mediaHtml}</details>`;
-  const histTransfers = $("history-transfers");
-  if(histTransfers){
-    histTransfers.innerHTML =
-      `<details open><summary>Driver Transfers</summary>${transfersHtml || "<p class='note'>None yet.</p>"}</details>` +
-      `<details><summary>Rumours</summary><button class="secondary" id="btn-rumours">Check retirement rumours</button><div id="rumours-box"><p class="note">Retirement chance starts at age 30 and rises gently with age — but a driver in a better position is less likely to go: performing well, scoring a big share of the team's points, in a frontrunning car, with a high reputation, or in a team on the way up. There is no maximum retirement age — a driver still performing at 50+ stays.</p></div></details>`;
-  }
+  // v1.0.1 (Matthew): Media & Rumours order — Driver Transfers
+  // (default OPEN), Media Rumours, Retirement Rumours (default
+  // CLOSED). Retirement Rumours has NO extra button: opening the
+  // collapsible asks the server and shows the percentages list.
+  $("media-box").innerHTML =
+    `<details open><summary>Driver Transfers</summary>${transfersHtml || "<p class='note'>None yet.</p>"}</details>` +
+    `<details open><summary>Media Rumours</summary>${mediaHtml}</details>` +
+    `<details id="retirement-rumours"${retirementRumoursOpen ? " open" : ""}><summary>Retirement Rumours</summary><div id="rumours-box">${retirementRumoursHtml || `<p class="note">Loading retirement rumours…</p>`}</div></details>`;
+  const retireDetails = $("retirement-rumours");
+  if(retireDetails) retireDetails.ontoggle = () => {
+    retirementRumoursOpen = retireDetails.open;
+    if(retireDetails.open) send({type:"rumours"});
+  };
   document.querySelectorAll("[data-gp]").forEach(b => b.onclick = () => { viewingGP = parseInt(b.dataset.gp); renderTabs(); });
   // v0.9.6 item 3: the Race History checkbox — toggling it
   // re-renders the table truncated or whole (entering the tab
@@ -5294,7 +5339,6 @@ function renderTabs(){
   // v0.7.0: clicking a champion year asks the server for that
   // season's full standings (see the season_detail message).
   document.querySelectorAll("[data-season-year]").forEach(b => b.onclick = e => { e.preventDefault(); send({type:"season_detail", year: parseInt(b.dataset.seasonYear)}); });
-  const rb = $("btn-rumours"); if(rb) rb.onclick = () => send({type:"rumours"});
   renderDriversTab();
   renderNotesTab();
   renderRelationsTab($("relations-box"));
@@ -5359,11 +5403,41 @@ function sendSetup(){
         career_type: $("setup-type").value, season_length: len,
         voting_on: $("setup-voting").value === "on"});
 }
-$("setup-type").onchange = () => { lobbyEditMode = false; gridDraft = null; customDraft = null; sendSetup(); };
+/* v1.0.1: switching career type rebuilds the grid and clears team
+   picks — confirm first; cancelling leaves everything untouched. */
+$("setup-type").onchange = () => {
+  const next = $("setup-type").value;
+  const current = (room && room.career && room.career.career_type) || "stock";
+  if(next === current) return;
+  openConfirm("Switch career type?",
+    `Switching to ${next.replace(/^./, x => x.toUpperCase())} rebuilds the grid and clears everyone's team picks and Ready Up. Continue?`,
+    () => { lobbyEditMode = false; gridDraft = null; customDraft = null; sendSetup(); },
+    () => { $("setup-type").value = current; });
+};
+$("btn-unload-career").onclick = () => {
+  openConfirm("Back to a fresh Stock grid?",
+    "Unload this career and go back to the untouched Stock grid? Team picks and Ready Up clear. The loaded save itself is not deleted.",
+    () => { lobbyEditMode = false; gridDraft = null; customDraft = null;
+      send({type: "new_career", name: "My F1 Career", career_type: "stock",
+            season_length: 16, voting_on: true}); });
+};
 $("setup-voting").onchange = sendSetup;
 $("career-season-length").onchange = sendSetup;
 $("career-name").onchange = sendSetup;
 $("btn-import").onclick = openImportSaves;
+/* v1.0.1: picking a real team in the Custom builder fills its
+   colour and current-year stats (host can still edit them after). */
+document.addEventListener("change", e => {
+  if(e.target.id !== "ct-name") return;
+  const preset = customPresetFor(e.target.value);
+  if(!preset) return;
+  if($("ct-colour")) $("ct-colour").value = preset.colour;
+  if($("ct-perf")) $("ct-perf").value = preset.perf;
+  if($("ct-rel")) $("ct-rel").value = Math.round(preset.rel * 1000) / 10;
+  if($("ct-money")) $("ct-money").value = preset.money;
+  const warn = $("ct-colour-warn");
+  if(warn) warn.textContent = darkColourWarning(preset.colour);
+});
 $("btn-edit-grid").onclick = () => {
   lobbyEditMode = true;
   gridDraft = {};
@@ -5405,7 +5479,6 @@ $("btn-develop").onclick = () => send({type:"develop"});
 $("btn-reg-research").onclick = () => send({type:"reg_research", amount: parseFloat($("reg-amount").value)});
 $("btn-reg-adapt").onclick = () => send({type:"reg_adapt"});
 $("btn-reg-adapt-10").onclick = () => send({type:"reg_adapt", points: 10});
-$("btn-refresh-home-saves").onclick = refreshHomeSaves;
 $("btn-save").onclick = () => send({type:"save_career", name: $("save-name").value.trim() || undefined});
 // v0.7.4: Notes — the add box sends the text as usual; the server
 // decides what it is. BACK on the menu returns to the Notes tab.
@@ -5421,17 +5494,14 @@ document.querySelectorAll(".tab-group button").forEach(b => b.onclick = () => {
   // (last 5 seasons only) on every visit to the History tab.
   if(b.dataset.tab === "history"){ histRecentOnly = true; renderTabs(); }
 });
-$("import-file-home").onchange = e => { if(e.target.files[0]) importFile(e.target.files[0], "home-err"); };
 $("import-file-game").onchange = e => { if(e.target.files[0]) importFile(e.target.files[0], "game-err"); };
 
 // Auto-join from ?code= or rejoin from a reload. v0.1.1: connect on page
 // load, so the handshake is usually done before the player even clicks.
-// v0.4: also load the home "Continue a saved career" list.
 // v0.8.2: the playlist is cued on the home screen (it only starts
 // playing after the first click/tap) and the volume sliders pick up
 // the stored setting.
 connect();
-refreshHomeSaves();
 musicSyncScreen("lobby");
 applyMusicVolume();
 (function(){
