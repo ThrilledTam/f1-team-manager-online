@@ -1,5 +1,5 @@
 """
-F1 Team Manager Online — v1.0.0
+F1 Team Manager Online — v1.0.1
 ===================================
 A clean online rebuild of Matthew's PyCharm F1 team-manager simulator
 (Main.py is the source of truth; MainMod.py is ignored).
@@ -270,7 +270,7 @@ async def lifespan(_app):
         task.cancel()
 
 
-app = FastAPI(title="F1 Team Manager Online v1.0.0", lifespan=lifespan)
+app = FastAPI(title="F1 Team Manager Online v1.0.1", lifespan=lifespan)
 
 ROOMS = {}          # code -> room dict
 MAX_PLAYERS = 10
@@ -833,7 +833,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v1.0.0"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v1.0.1"}
 
 
 @app.get("/api/saves")
@@ -1125,7 +1125,10 @@ async def ws_endpoint(ws: WebSocket):
                 # rebuilds the Stock grid, Stock -> Modified just
                 # relabels (the host then edits). Season length /
                 # voting changes apply in place. A loaded career's
-                # setup is locked (greyed in the lobby).
+                # setup is locked (greyed in the lobby) — but
+                # v1.0.1: new_career unloads it, rebuilding a fresh
+                # Stock preset (picks cleared, Ready reset) when the
+                # host changes their mind after loading a save.
                 if not is_host:
                     await send_error(ws, "Only the host can change the career setup.")
                 elif room["started"]:
