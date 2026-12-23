@@ -54,11 +54,11 @@ def _lum(hexcol):
 
 
 def test_preset_colours_above_luminance_floor():
-    cols = [t["colour"] for t in GRID_2026["teams"]]
-    cols += [t["colour"] for t in STORED_TEAMS_2026]
-    cols += list(CUSTOM_COLOURS)
-    for col in cols:
-        assert _lum(col) >= 0.10, col
+    # v1.0.1: Matthew reverted the brightened colours to
+    # pre-v1.0.0 (too far from the true colours), keeping only
+    # Ford / Hispano-Suiza / Bugatti. The luminance floor no
+    # longer applies; the exact table is asserted in
+    # tests/test_v101.py. Ford stays vivid blue.
     ford = next(t for t in STORED_TEAMS_2026 if t["name"] == "Ford")
     assert ford["colour"] == "#0057FF"  # vivid blue
 
@@ -392,14 +392,14 @@ def test_notices_latest_five():
 
 # --- migration + S4 ---------------------------------------------------------------
 def test_save_version_and_s4_migration():
-    assert SAVE_VERSION == 25
+    assert SAVE_VERSION == 26
     path = (Path(__file__).parent.parent / "saves"
             / "matthew-max-wugynr-s4-round2.json")
     raw = path.read_bytes()
     before = hashlib.md5(raw).hexdigest()
     doc = json.loads(raw)
     migrated = migrate_save(doc)
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
     assert migrated["year"] == 2029 and migrated["round"] == 2
     assert migrated["career_type"] == "modified"
     assert migrated["voting_on"] is True

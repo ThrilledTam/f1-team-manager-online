@@ -465,7 +465,7 @@ def test_save_load_round_trip_preserves_state():
             assert abs(t["perf"] - perf) < 1e-9
         # The save document is plain JSON (Firestore/Supabase compatible shape).
         json.dumps(loaded)
-        assert loaded["version"] == 25  # v1.0.0 save format
+        assert loaded["version"] == 26  # v1.0.0 save format
         assert loaded["circuit"] == "Saudi Arabian Grand Prix"
         assert len(loaded["race_history"]) == 1
         assert loaded["race_history"][0]["circuit"] == "Bahrain Grand Prix"
@@ -2471,7 +2471,7 @@ def test_save_v5_migration_prefills_champion_history():
     with tempfile.TemporaryDirectory() as tmp:
         meta = save_career(career, "v5 test", tmp)
         loaded = load_save(tmp, meta["save_id"])
-        assert loaded["version"] == 25
+        assert loaded["version"] == 26
         assert len(loaded["champion_history"]) == 26
         assert loaded["champion_history"][0]["year"] == 2000
 
@@ -2589,10 +2589,10 @@ def test_health_reports_v096():
     from fastapi.testclient import TestClient
     from server import app
     client = TestClient(app)
-    assert client.get("/api/health").json()["version"] == "v1.0.0"
+    assert client.get("/api/health").json()["version"] == "v1.0.1"
     html = client.get("/").text
-    assert "<title>F1 Team Manager Online — v1.0.0</title>" in html
-    assert "Online · v1.0.0" in html
+    assert "<title>F1 Team Manager Online — v1.0.1</title>" in html
+    assert "Online · v1.0.1" in html
 
 
 # ---------------------------------------------------------------------------
@@ -3210,7 +3210,7 @@ def test_save_v7_migration_and_season3_save_enters_winter_break():
     into the new 3-round winter-break flow with its last season
     reconstructed."""
     from f1.saves import SAVE_VERSION
-    assert SAVE_VERSION == 25
+    assert SAVE_VERSION == 26
     doc = {"version": 6, "phase": "round", "round": 3, "year": 2026,
            "teams": [{"id": "t1", "name": "McLaren", "points": 10}],
            "drivers": [{"id": "d1", "name": "Lando Norris", "status": "f1",
@@ -4091,11 +4091,13 @@ def test_import_flow_save_appears_immediately():
             saves = client.get("/api/saves").json()["saves"]
             assert len(saves) == 1
             assert saves[0]["save_id"] == resp.json()["save"]["save_id"]
-            # The home page carries the import input and the
-            # create-room-with-this-save next step.
+            # v1.0.1: the main menu has no save section — importing
+            # happens inside a room lobby only.
             html = client.get("/").text
-            assert 'id="import-file-home"' in html
-            assert "Create room with this save" in html
+            assert 'id="import-file-home"' not in html
+            assert "Continue a saved career" not in html.replace(
+                'no "Continue a saved career"', "")
+            assert 'id="btn-import"' in html
         finally:
             srv.SAVES_DIR = old_dir
 
@@ -5063,7 +5065,7 @@ def test_migration_v8_to_v12():
     # A v9 save round-trips (migrating twice changes nothing), and a
     # v9 save carrying the removed research-cap fields loads without
     # them.
-    assert SAVE_VERSION == 25
+    assert SAVE_VERSION == 26
     migrated2 = migrate_save(json.loads(json.dumps(migrated)))
     assert team_by_name(migrated2, "McLaren")["relation_years"] == 2
     doc9 = json.loads(json.dumps(migrated))
@@ -5444,7 +5446,7 @@ def test_v080_donation_requests_removed():
          "target_team_id": "t-y", "amount": 2.0}]
     career2["version"] = 16
     migrated = migrate_save(career2)
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
     assert "donation_requests" not in migrated
 
 
@@ -7504,7 +7506,7 @@ def test_v14_migration_adds_f2_tr_f1_tally_and_gender_fields():
     v0.7.1 F2 fields are dropped. The real Season 3 save loads with
     them (its file is never modified by loading it)."""
     from f1.saves import SAVE_VERSION, load_save, migrate_save
-    assert SAVE_VERSION == 25
+    assert SAVE_VERSION == 26
     career = game.build_new_career("Test", "Matthew")
     doc = json.loads(json.dumps(career))
     doc["version"] = 13
@@ -7802,14 +7804,14 @@ def test_v13_migration_backfills_2026_snapshot_relationships():
     real Season 3 save (v10) and the Season 4 Round 2 export (v12)
     migrate cleanly, and their files are never modified."""
     from f1.saves import SAVE_VERSION, load_save
-    assert SAVE_VERSION == 25
+    assert SAVE_VERSION == 26
     path = Path(__file__).parent.parent / "saves" / "matthew-max-wugynr-s3-complete.json"
     if not path.exists():
         pytest.skip("Season 3 save not present in this checkout")
     before = path.read_bytes()
     loaded = _load_s3_save()
     assert loaded is not None
-    assert loaded["version"] == 25
+    assert loaded["version"] == 26
     assert loaded["phase"] == "winter_break" and loaded["year"] == 2029
     snaps = {s["year"]: s for s in loaded["season_snapshots"]}
     assert {2026, 2027, 2028} <= set(snaps)
@@ -7840,7 +7842,7 @@ def test_v13_migration_backfills_2026_snapshot_relationships():
         before4 = path4.read_bytes()
         loaded4 = load_save(str(path4.parent), "matthew-max-wugynr-s4-round2")
         assert loaded4 is not None
-        assert loaded4["version"] == 25
+        assert loaded4["version"] == 26
         assert loaded4["year"] == 2029 and loaded4["round"] == 2
         assert loaded4["phase"] == "round"
         rb = team_by_name(loaded4, "Red Bull")
@@ -8333,8 +8335,8 @@ def test_v073_custom_colours_exact_list():
     stored-team colour."""
     from f1.models import CUSTOM_COLOURS
     assert CUSTOM_COLOURS == ["#e67e22", "#f39c12", "#9b59b6", "#fd79a8",
-                              "#B5651D", "#636E72", "#7CB342", "#C3B091",
-                              "#E84393", "#827717",
+                              "#8B4513", "#2D3436", "#7CB342", "#C3B091",
+                              "#AD1457", "#827717",
                               "#00B8A9", "#A29BFE", "#FAB1A0", "#FFEAA7",
                               "#6C5CE7"]
     assert len(set(CUSTOM_COLOURS)) == 15
@@ -8535,7 +8537,7 @@ def test_v074_notes_privacy_and_migration():
         t.pop("notes", None)
     career2["version"] = 14
     migrated = migrate_save(career2)
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
     assert all(t["notes"] == [] for t in migrated["teams"])
 
 
@@ -9116,7 +9118,7 @@ def test_v075_retirement_toggles_migration():
         d.pop("retire_at_season_end", None)
     career["version"] = 15
     migrated = migrate_save(career)
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
     assert migrated["custom_retirements"] is False
     assert all(d["retire_at_season_end"] is False
                for d in migrated["drivers"])
@@ -10130,8 +10132,8 @@ def test_v080_s4_save_migrates_to_v20():
     career = load_save(str(path.parent), "matthew-max-wugynr-s4-round2")
     assert career is not None
     from f1.saves import SAVE_VERSION
-    assert SAVE_VERSION == 25
-    assert career["version"] == 25
+    assert SAVE_VERSION == 26
+    assert career["version"] == 26
     assert "donation_requests" not in career
     for key in ("meetings", "meeting_cooldowns", "media_rumours",
                 "driver_messages", "team_notices"):
@@ -10643,7 +10645,7 @@ def test_v081_transfers_structured_with_labels_and_migration():
     are wrapped (no label known) and junior-share payment lines are
     dropped. Save version 18."""
     from f1.saves import SAVE_VERSION, migrate_save
-    assert SAVE_VERSION == 25
+    assert SAVE_VERSION == 26
     # Live entries: dicts with labels.
     career = game.build_new_career("Test", "Matthew")
     game.log_transfer(career, "Test move in round 1")
@@ -10670,7 +10672,7 @@ def test_v081_transfers_structured_with_labels_and_migration():
         "Max Verstappen signed for Red Bull",
     ]
     migrated = migrate_save(doc)
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
     assert len(migrated["transfers"]) == 2
     assert all(isinstance(t, dict) for t in migrated["transfers"])
     assert migrated["transfers"][0]["text"].startswith("Lewis Hamilton")
@@ -10843,7 +10845,7 @@ def test_v082_celebration_never_saved(tmp_path):
     carries no celebration key, and an old doc carrying one migrates
     cleanly without it."""
     from f1.saves import SAVE_VERSION, load_save, migrate_save, save_career
-    assert SAVE_VERSION == 25
+    assert SAVE_VERSION == 26
     career = game.build_new_career("Test", "Matthew")
     career["celebration"] = {
         "year": 2026, "round": 11,
@@ -10854,7 +10856,7 @@ def test_v082_celebration_never_saved(tmp_path):
     with open(tmp_path / f"{meta['save_id']}.json", encoding="utf-8") as f:
         doc = json.load(f)
     assert "celebration" not in doc
-    assert doc["version"] == 25
+    assert doc["version"] == 26
     assert "celebration" not in load_save(str(tmp_path), meta["save_id"])
     doc["celebration"] = {"year": 2026, "round": 11,
                           "driver": None, "team": None}
@@ -11022,9 +11024,9 @@ def test_v082_transfers_champion_history_newest_first_gp_race_first():
                 tr_drivers: [], academy_drivers: [], expired_drivers: [],
                 empty_seats: [1, 2], driver_messages: [], notices: []}; }""")
             page.evaluate("renderTabs()")
-            # v1.0.0 item 8: Driver Transfers live in History now.
+            # v1.0.1: Driver Transfers live in Media & Rumours.
             media = page.evaluate(
-                "document.querySelector('#history-box').innerHTML")
+                "document.querySelector('#media-box').innerHTML")
             assert media.index("New move in round 2") < media.index(
                 "Old move in round 1")
             hist = page.evaluate(
@@ -11487,14 +11489,14 @@ def test_v083_activity_migration_v18_to_v20():
     """A v18 save (no activities_used) migrates to v21 with every
     team starting empty; a doc that already carries uses keeps them."""
     from f1.saves import SAVE_VERSION, migrate_save
-    assert SAVE_VERSION == 25
+    assert SAVE_VERSION == 26
     career = game.build_new_career("Test", "Matthew")
     doc = json.loads(json.dumps(career))
     for t in doc["teams"]:
         t.pop("activities_used", None)
     doc["version"] = 18
     migrated = migrate_save(doc)
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
     assert all(t.get("activities_used") == [] for t in migrated["teams"])
     doc["teams"][0]["activities_used"] = ["karting"]
     migrated = migrate_save(doc)
@@ -11553,17 +11555,17 @@ def test_v083_dominance_helpers_and_historic_colours():
                 "conGap": 100}
             colours = page.evaluate("window.F1UI.historicTeamColours")
             for name, want in {
-                    "Renault": "#FFF500", "Alfa Romeo": "#C1121F",
-                    "AlphaTauri": "#B8C4CE", "Racing Point": "#F596C8",
-                    "Force India": "#F596C8", "Toro Rosso": "#4D7CFE",
+                    "Renault": "#FFF500", "Alfa Romeo": "#9B0000",
+                    "AlphaTauri": "#8B949E", "Racing Point": "#F596C8",
+                    "Force India": "#F596C8", "Toro Rosso": "#1B2A6B",
                     "Lotus": "#C8A951", "Lotus F1": "#C8A951",
-                    "Caterham": "#00B36B", "Marussia": "#D21034",
+                    "Caterham": "#006B3F", "Marussia": "#D21034",
                     "Manor Marussia": "#D21034", "HRT": "#FFC300",
-                    "Virgin": "#FF3B30", "Sauber": "#52E252",
+                    "Virgin": "#D00000", "Sauber": "#52E252",
                     "RB F1 Team": "#7091F8", "Alpine F1 Team": "#479FE2",
                     "Haas F1 Team": "#D5D7D8", "Mercedes": "#75F1D3",
                     "Ferrari": "#D52F38", "McLaren": "#EF9B33",
-                    "Red Bull": "#4361EE", "Williams": "#3267D4",
+                    "Red Bull": "#145984", "Williams": "#3267D4",
                     "Aston Martin": "#4B9774"}.items():
                 assert colours[name] == want, name
             assert page.evaluate(
@@ -11970,13 +11972,13 @@ def test_v083_history_tints_overlays_and_picker():
             # same gradient on both.
             assert scrolls[0] == scrolls[1]
             assert scrolls[0].startswith(
-                "linear-gradient(90deg, rgba(67, 97, 238, 0),")
-            assert "67, 97, 238" in scrolls[0]  # Red Bull, faint
+                "linear-gradient(90deg, rgba(20, 89, 132, 0),")
+            assert "20, 89, 132" in scrolls[0]  # Red Bull navy (v1.0.1 revert), faint
             shtml = page.evaluate(
                 "document.querySelector('[data-overlay=\"season\"] .ov-body')"
                 ".innerHTML")
             assert "#FFF500" in shtml  # Renault yellow
-            assert "#4D7CFE" in shtml  # Toro Rosso blue (brightened v1.0.0)
+            assert "#1B2A6B" in shtml  # Toro Rosso navy (v1.0.1 revert)
             # Activity picker: karting already used this season renders
             # greyed out (disabled); the simulator stays available.
             page.evaluate("""() => {
@@ -12189,7 +12191,7 @@ def test_v085_manager_assistant_migration_v19_to_v20():
     toggle OFF on every team; a doc that already carries it keeps
     its value. New careers start with it OFF."""
     from f1.saves import SAVE_VERSION, migrate_save
-    assert SAVE_VERSION == 25
+    assert SAVE_VERSION == 26
     career = game.build_new_career("Test", "Matthew")
     assert all(t.get("manager_assistant") is False for t in career["teams"])
     doc = json.loads(json.dumps(career))
@@ -12197,7 +12199,7 @@ def test_v085_manager_assistant_migration_v19_to_v20():
         t.pop("manager_assistant", None)
     doc["version"] = 19
     migrated = migrate_save(doc)
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
     assert all(t.get("manager_assistant") is False for t in migrated["teams"])
     doc["teams"][0]["manager_assistant"] = True
     migrated = migrate_save(doc)
@@ -13212,7 +13214,7 @@ def test_v090_save_version_21_migration():
     (the "Custom Team Retirements" toggle + the 19-team stored pool
     + the respaced BMW / Maserati / Bentley colours)."""
     from f1.saves import SAVE_VERSION
-    assert SAVE_VERSION == 25
+    assert SAVE_VERSION == 26
     import copy
     import hashlib
     career = game.build_new_career("Test", "Matthew")
@@ -13230,7 +13232,7 @@ def test_v090_save_version_21_migration():
         t.pop("assistant_paid_key", None)
         t.pop("debt_interest_last_race", None)
     migrated = migrate_save(old)
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
     assert len(migrated["stored_teams"]) == 19
     assert migrated["custom_team_retirements"] is False
     assert migrated["cheat_grid_queue"] == []
@@ -13243,7 +13245,7 @@ def test_v090_save_version_21_migration():
     before = s4_path.read_bytes()
     data = json.loads(before)
     migrated_s4 = migrate_save(copy.deepcopy(data))
-    assert migrated_s4["version"] == 25
+    assert migrated_s4["version"] == 26
     assert len(migrated_s4["stored_teams"]) == 19
     assert migrated_s4["custom_team_retirements"] is False
     assert s4_path.read_bytes() == before
@@ -13314,7 +13316,7 @@ def test_v091_stored_pool_colours_spaced():
     assert by_name["Morgan"]["colour"] == "#2E7D32"
     assert by_name["Rivian"]["colour"] == "#E3D54A"
     assert by_name["Hispano-Suiza"]["colour"] == "#C9184A"
-    assert by_name["Rolls-Royce"]["colour"] == "#9D4EDD"
+    assert by_name["Rolls-Royce"]["colour"] == "#4A235A"  # v1.0.1 revert
     assert by_name["DS Automobiles"]["colour"] == "#B7950B"
     # Distance check over the full palette (grid + stored + custom).
     career = game.build_new_career("Test", "Matthew")
@@ -13332,11 +13334,10 @@ def test_v091_stored_pool_colours_spaced():
         return math.sqrt((ra - rb) ** 2 + (ga - gb) ** 2 + (ba - bb) ** 2)
 
     changed = {"#0090D9", "#7FA8C9", "#00A651", "#2E7D32", "#E3D54A",
-               "#C9184A", "#9D4EDD", "#B7950B"}
+               "#C9184A", "#4A235A", "#B7950B"}
     for c in changed:
         others = [p for p in palette if p != c]
-        # v1.0.0 brightened colours: still mutually distinct
-        # (closest pair in the whole palette is ~32 apart).
+        # v1.0.1 reverted colours: still mutually distinct.
         assert min(dist(c, p) for p in others) >= 30, c
 
 
@@ -13431,7 +13432,7 @@ def test_v091_save_version_22_migration_stored_pool():
         "is_custom": True,
     })
     migrated = migrate_save(old)
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
     assert migrated["custom_team_retirements"] is False
     assert len(migrated["stored_teams"]) == 20  # 19 pool + 1 departed
     by_name = {}
@@ -14095,7 +14096,7 @@ def test_v093_champion_history_2000():
                                 if r["year"] >= 2010]}
     migrated = migrate_save(doc)
     assert [r["year"] for r in migrated["champion_history"]] == list(range(2000, 2026))
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
 
 
 def test_v093_browser_swap_prize_and_history():
@@ -15113,7 +15114,7 @@ def test_v095_s4_save_migrates_to_v23():
     before = hashlib.md5(path.read_bytes()).hexdigest()
     raw = json.loads(path.read_text())
     migrated = migrate_save(json.loads(json.dumps(raw)))
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
     assert migrated["season_length"] == 12
     assert migrated["team_traits_custom"] is False
     assert migrated["next_season_length"] is None
@@ -16344,7 +16345,7 @@ def test_v097_s4_save_migrates_to_v24():
     before = hashlib.md5(path.read_bytes()).hexdigest()
     doc = json.loads(path.read_text())
     migrated = migrate_save(doc)
-    assert migrated["version"] == 25
+    assert migrated["version"] == 26
     assert migrated["cheat_bot_votes"] == {}
     assert migrated["driver_meeting_requests"] == []
     assert migrated["driver_meeting_cooldowns"] == {}
