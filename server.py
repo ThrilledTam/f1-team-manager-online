@@ -1,5 +1,5 @@
 """
-F1 Team Manager Online — v1.0.1
+F1 Team Manager Online — v1.0.2
 ===================================
 A clean online rebuild of Matthew's PyCharm F1 team-manager simulator
 (Main.py is the source of truth; MainMod.py is ignored).
@@ -46,13 +46,17 @@ Protocol (JSON over one WebSocket per player, endpoint /ws):
     rejoin       {code, player_id}
     update_settings {chart_on}            # host, lobby only
     kick_player  {player_id}              # host, lobby only
+    leave_room   {}                       # v1.0.2: lobby only — back
+                                          # out of the room (team pick
+                                          # freed; host passes to the
+                                          # next player in line)
     list_saves   {}
     save_career  {name}                   # host, career must exist
     load_save    {save_id}                # host, lobby only
     delete_save  {save_id}                # host
     new_career   {name?, season_length?, career_type?, voting_on?}
                                           # host, lobby only; season_length
-                                          # 12-24 (default 16); career_type
+                                          # 12-24 (default 18); career_type
                                           # stock|modified|custom
     setup_career {career_type?, season_length?, voting_on?, name?}
                                           # v1.0.0: host lobby career setup
@@ -270,7 +274,7 @@ async def lifespan(_app):
         task.cancel()
 
 
-app = FastAPI(title="F1 Team Manager Online v1.0.1", lifespan=lifespan)
+app = FastAPI(title="F1 Team Manager Online v1.0.2", lifespan=lifespan)
 
 ROOMS = {}          # code -> room dict
 MAX_PLAYERS = 10
@@ -833,7 +837,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v1.0.1"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v1.0.2"}
 
 
 @app.get("/api/saves")
@@ -886,12 +890,12 @@ async def ws_endpoint(ws: WebSocket):
                 player = add_player(room, msg.get("nickname"))
                 player["ws"] = ws
                 # v1.0.0 item 4: the lobby opens with a default
-                # Stock 2026 career already set up (16 rounds,
+                # Stock 2026 career already set up (18 rounds,
                 # voting On) so the team table is there at once;
                 # the host changes the setup or imports a save.
                 room["career"] = game.build_new_career(
                     "My F1 Career", player["nickname"],
-                    chart_on=room["chart_on"], season_length=16)
+                    chart_on=room["chart_on"], season_length=18)
                 room["career_mode"] = "new"
                 await ws.send_json({"type": "joined", "code": room["code"],
                                     "player_id": player["player_id"],
@@ -1041,6 +1045,43 @@ async def ws_endpoint(ws: WebSocket):
                         promote_host_if_needed(room)
                         await broadcast(room)
 
+            elif mtype == "leave_room":
+                # v1.0.2 item 1: the lobby Back button — leave the
+                # room entirely (lobby only). The picked team is
+                # freed (back to AI), and if the host leaves, the
+                # crown passes to the next player in line (the
+                # earliest-joined remaining player). The leaver is
+                # told "left_room" so their client returns to the
+                # main menu; the room hears about it by broadcast.
+                if room["started"]:
+                    await send_error(
+                        ws, "You can only leave from the lobby — "
+                            "the career has already started.")
+                else:
+                    if career:
+                        t = my_team_for(room, player["player_id"])
+                        if t:
+                            t["is_ai"] = True
+                            t["owner_player_id"] = None
+                    was_host = room["host_id"] == player["player_id"]
+                    room["players"] = [
+                        p for p in room["players"]
+                        if p["player_id"] != player["player_id"]]
+                    if room.get("creator_id") == player["player_id"]:
+                        room["creator_id"] = None
+                    if was_host:
+                        room["host_id"] = (
+                            room["players"][0]["player_id"]
+                            if room["players"] else None)
+                        if room["players"]:
+                            room["creator_id"] = room["host_id"]
+                    left_room = room
+                    await ws.send_json({"type": "left_room"})
+                    room, player = None, None
+                    if left_room["players"]:
+                        await broadcast(left_room)
+                    continue
+
             elif mtype == "list_saves":
                 await ws.send_json({"type": "saves_list",
                                     "saves": list_saves(SAVES_DIR)})
@@ -1140,9 +1181,9 @@ async def ws_endpoint(ws: WebSocket):
                     try:
                         season_length = int(msg.get(
                             "season_length",
-                            current.get("season_length", 16)))
+                            current.get("season_length", 18)))
                     except (TypeError, ValueError):
-                        season_length = 16
+                        season_length = 18
                     season_length = max(12, min(24, season_length))
                     career_type = msg.get("career_type") or \
                         current.get("career_type") or "stock"
@@ -1865,8 +1906,16 @@ async def ws_endpoint(ws: WebSocket):
                             await ws.send_json({"type": "cheat_state",
                                                 "cheat": game.cheat_state(career)})
                     elif mtype == "cheat_driver":
-                        ok, why = game.cheat_set_rating(career, msg.get("driver_id"),
-                                                        msg.get("rating"))
+                        # v1.0.2: the driver pop-up also edits
+                        # reputation (clamped 1.0-5.0) when sent.
+                        if msg.get("rep") is not None:
+                            ok, why = game.cheat_set_rep(
+                                career, msg.get("driver_id"),
+                                msg.get("rep"))
+                        else:
+                            ok, why = game.cheat_set_rating(
+                                career, msg.get("driver_id"),
+                                msg.get("rating"))
                         if not ok:
                             await send_error(ws, why)
                         else:
