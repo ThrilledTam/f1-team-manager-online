@@ -1,5 +1,5 @@
 """
-F1 Team Manager Online — v1.0.2
+F1 Team Manager Online — v1.0.3
 ===================================
 A clean online rebuild of Matthew's PyCharm F1 team-manager simulator
 (Main.py is the source of truth; MainMod.py is ignored).
@@ -22,7 +22,7 @@ v0 scope:
   every connected human has hit Advance, AI teams act and the server runs
   qualifying then the race.
 - Season: 12 rounds, then rollover (ageing, retirements, transfers, prize
-  money) and a winter break to refill empty seats. Up to 30 seasons.
+  money) and a winter break to refill empty seats. Up to 80 seasons.
 - Regulation research every year: Minor every year, Major every 4 years
   (2030, 2034, ...). Reg Research is a separate pool, spent at rollover.
 - Perf chart toggle: when OFF, no perf numbers reach any human client, and
@@ -274,7 +274,7 @@ async def lifespan(_app):
         task.cancel()
 
 
-app = FastAPI(title="F1 Team Manager Online v1.0.2", lifespan=lifespan)
+app = FastAPI(title="F1 Team Manager Online v1.0.3", lifespan=lifespan)
 
 ROOMS = {}          # code -> room dict
 MAX_PLAYERS = 10
@@ -837,7 +837,7 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "rooms": len(ROOMS), "version": "v1.0.2"}
+    return {"ok": True, "rooms": len(ROOMS), "version": "v1.0.3"}
 
 
 @app.get("/api/saves")
@@ -960,7 +960,7 @@ async def ws_endpoint(ws: WebSocket):
                     await send_error(ws, "Could not load that save.")
                     continue
                 if doc.get("phase") == "finished":
-                    await send_error(ws, "That career is finished (30 seasons played).")
+                    await send_error(ws, "That career is finished (80 seasons played).")
                     continue
                 room = new_room(msg.get("nickname"))
                 player = add_player(room, msg.get("nickname"))
@@ -1130,7 +1130,7 @@ async def ws_endpoint(ws: WebSocket):
                     if doc is None:
                         await send_error(ws, "Could not load that save.")
                     elif doc.get("phase") == "finished":
-                        await send_error(ws, "That career is finished (30 seasons played).")
+                        await send_error(ws, "That career is finished (80 seasons played).")
                     else:
                         # Clear old ownership; everyone takes over an AI team.
                         for t in doc["teams"]:
