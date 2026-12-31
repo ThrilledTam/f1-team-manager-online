@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>F1 Team Manager Online — v1.0.2</title>
+<title>F1 Team Manager Online — v1.0.3</title>
 <style>
   * { box-sizing: border-box; }
   html, body { overflow-x: hidden; }
@@ -138,6 +138,7 @@
   .tab-group-btns { display:flex; flex-wrap:wrap; gap:4px; }
   .tab-group button { background:#21262d; flex:1 1 auto; min-width:0; white-space:nowrap; padding:6px 8px; font-size:13px; overflow:hidden; text-overflow:ellipsis; }
   .tab-group button.sel { background:#1f6feb; }
+  .tab-group button:disabled { opacity:.35; cursor:not-allowed; }
   @media (max-width: 640px){ .tab-group button { padding:5px 6px; font-size:12px; } .tab-group-title { font-size:10px; } }
   /* v0.8.0: the small T&R badge in the F2 table (modelled on
      .jr-badge — 11px, 1px/5px — so F2 rows stay the same height). */
@@ -339,7 +340,7 @@
 
 <!-- ================= HOME ================= -->
 <div id="screen-home">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v1.0.2</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v1.0.3</span></h1>
   <p class="note">A clean online rebuild of the PyCharm F1 team-manager game. Create a room,
   pick a team, manage it through the season — and race your friends at the same time.</p>
   <div class="card">
@@ -737,7 +738,7 @@
 
 <!-- ================= MENU (v0.7.4) ================= -->
 <div id="screen-cheats" class="hidden">
-  <h1>🏎️ F1 Team Manager <span class="note">Online · v1.0.2</span></h1>
+  <h1>🏎️ F1 Team Manager <span class="note">Online · v1.0.3</span></h1>
   <p><button id="btn-cheats-back" class="secondary">← Back</button></p>
   <p><label><input type="checkbox" id="cheat-custom-retirements"> Custom Driver Retirements</label> <span class="note">When ON, only drivers you toggle retire at season end — normal retirements are off. Turning it OFF clears every driver toggle.</span></p>
   <p><label><input type="checkbox" id="cheat-custom-team-retirements"> Custom Team Retirements</label> <span class="note">When ON, no team leaves the sport by itself — automatic team leaving is off and only cheats force-leave applies. Players can still choose to leave in the winter break.</span></p>
@@ -983,7 +984,7 @@ function renderOverlayBody(p){
     const nextCost = isResign ? 0 : 0.5 * Math.pow(2, effCountable);
     const wbNote = pendingSign.wb
       ? `<br><span class="note">Winter break: this ADDS an approach for this round. ${isResign ? "Re-signing your own driver is FREE (no approach cost)." : `Approach cost: ${money(nextCost)} (approaches double each time — $0.50M, $1.00M, $2.00M… total per round).`} When everyone hits NEXT, drivers say which teams they will sign for; you then rank your acceptances, and a driver wanted by two teams picks by their own preference.</span>`
-      : `<br><span class="note">T&R drivers are paid their full salary and add +30% to research gained.</span>`;
+      : `<br><span class="note">T&R drivers are paid their full salary and add +25% to research gained.</span>`;
     if(isPoach && !meetAgreed){
       // No agreed meeting for this target yet — the meeting request
       // goes here instead of the contract picker.
@@ -1821,9 +1822,9 @@ function slotTextColour(hex){
 }
 /* One picker slot. item: {value, name, colour, note (pre-escaped
    HTML), selected, disabled, title, extra (extra data attrs)}. */
-/* v1.0.2: team-card supplier gradient — the card's own colour
+/* v1.0.3: team-card supplier gradient — the card's own colour
    blends to the supplier's colour on the right side: customer
-   teams from 80% to 90%, junior teams from halfway (50%) to 90%.
+   teams from 70% to 95%, junior teams from halfway (50%) to 95%.
    No supplier = plain team colour. */
 function teamCardBackground(t){
   if(!t || !t.supplier_name) return t ? t.colour : "#30363d";
@@ -1831,8 +1832,8 @@ function teamCardBackground(t){
     || anyTeamByIdOrName(t.supplier_id, t.supplier_name);
   const sc = sup ? sup.colour : historicTeamColour(t.supplier_name);
   if(!sc) return t.colour;
-  const start = t.sup_stage === 2 ? 50 : 80;
-  return `linear-gradient(90deg, ${t.colour} 0%, ${t.colour} ${start}%, ${sc} 90%, ${sc} 100%)`;
+  const start = t.sup_stage === 2 ? 50 : 70;
+  return `linear-gradient(90deg, ${t.colour} 0%, ${t.colour} ${start}%, ${sc} 95%, ${sc} 100%)`;
 }
 function teamSlotHtml(item){
   const bg = item.colour || "#30363d";
@@ -2169,15 +2170,26 @@ function dominanceGradient(conGap, conColour){
   const clear = hexWithAlpha(conColour, "00");
   return `linear-gradient(90deg, ${clear}, ${tint}), ${PANEL_BG}`;
 }
+const RACE_HISTORY_MAX_ALPHA = "8b";  // v1.0.3 (see below)
 function dominanceMiddleGradient(colour, gap, start, full){
   // v0.8.5: the middle-out gradient for Race History year rows —
-  // the colour at the gradual intensity in the CENTRE, fading to
-  // the SAME colour at alpha 00 on BOTH sides (never "transparent").
-  // v0.9.0 (2): layered over the opaque PANEL_BG.
-  const tint = dominanceTint(colour, gap, start, full);
-  if(!tint) return null;
+  // the constructors' leader's colour, fading to the SAME colour
+  // at alpha 00 on BOTH sides (never "transparent"). v0.9.0 (2):
+  // layered over the opaque PANEL_BG. v1.0.3: much stronger, to
+  // highlight the eras — the colour sits at MAXIMUM across a wide
+  // plateau (15%..85% of the row, double the 35% hold the podium
+  // covers got in v1.0.2) before fading in both directions, and
+  // the maximum alpha closes half the gap to fully opaque from
+  // the old dominance level ("17" = 23 -> 23 + (255-23)/2 = 139
+  // = "8b"), still ramped by the constructors' gap. The podium
+  // covers on the row keep their own gradients on top.
+  const k = dominanceIntensity(gap, start, full);
+  if(!colour || k <= 0) return null;
+  const a = Math.round(k * parseInt(RACE_HISTORY_MAX_ALPHA, 16))
+    .toString(16).padStart(2, "0");
+  const tint = hexWithAlpha(colour, a);
   const clear = hexWithAlpha(colour, "00");
-  return `linear-gradient(90deg, ${clear}, ${tint}, ${clear}), ${PANEL_BG}`;
+  return `linear-gradient(90deg, ${clear} 0%, ${tint} 15%, ${tint} 85%, ${clear} 100%), ${PANEL_BG}`;
 }
 function dominanceSideGradient(colour, gap, start, full, side){
   // v0.8.4: ONE gap's colour as a gradient — the colour at the
@@ -2874,6 +2886,7 @@ function renderAll(){
   // v0.8.5 (12): the dashboard background follows the screen
   // toggles above — it shows only while the dashboard is visible.
   syncDashBg();
+  syncStandingsTab();
   // v0.8.5 (10): the skip-vote UI follows every broadcast (the
   // live countdown itself ticks once a second — see below).
   renderSkipVote();
@@ -3475,7 +3488,7 @@ async function importFile(file, box){
 function renderGame(){
   const c = room.career;
   $("game-title").textContent = c.name;
-  $("game-sub").textContent = `Room ${room.code} · ${c.year} · Season ${c.season_index + 1} of 30 · Round ${c.round} of ${seasonLen(c)} — ${c.circuit || ""} · ${c.phase === "winter_break" ? "Winter break" : c.phase === "finished" ? "Career finished" : "Racing"}`;
+  $("game-sub").textContent = `Room ${room.code} · ${c.year} · Season ${c.season_index + 1} of 80 · Round ${c.round} of ${seasonLen(c)} — ${c.circuit || ""} · ${c.phase === "winter_break" ? "Winter break" : c.phase === "finished" ? "Career finished" : "Racing"}`;
   const nextKind = c.next_reg_kind || "Minor";
   $("reg-line").textContent = `Next reg change: ${c.next_reg_year} (${nextKind})`;
   $("reg-note").textContent = nextKind === "Major"
@@ -3869,7 +3882,7 @@ function renderMyTeam(){
   if($("pools-reli")) $("pools-reli").innerHTML = poolHtml(t.reli_res_gross, t.reli_res);
   if($("pools-note")) $("pools-note").textContent =
     trs.filter(d => !d.ill_until_round).length
-      ? `T&R research bonus ×${(1 + 0.30 * trs.filter(d => !d.ill_until_round).length).toFixed(2)} on the net pool.`
+      ? `T&R research bonus ×${(1 + 0.25 * trs.filter(d => !d.ill_until_round).length).toFixed(2)} on the net pool.`
       : "";
   $("my-pools").innerHTML = `<p class="note">Reg research banked: ${Number(t.reg_research || 0).toFixed(2)} $M</p>${devLine}`;
   if(t.finances){
@@ -4072,7 +4085,7 @@ function renderDriversTab(){
         ? emptySeats.map(s => ` <button data-promote-tr="${d.id}" data-seat="${s}">Promote to Seat ${s}</button>`).join("")
         : [1, 2].map(swapBtn).join("")) +
       ` ${dropBtn(d)}`) + `</div>`;
-  }).join("") : `<p class="note">No T&R drivers — sign one from the Driver Market (paid in full, +30% research each).</p>`;
+  }).join("") : `<p class="note">No T&R drivers — sign one from the Driver Market (paid in full, +25% research each).</p>`;
   const acHtml = acs.length ? acs.map(d =>
     `<div class="bar-row">${driverNameHtml(d.name, col, d.cha, false)} <span class="note">(Academy, ${d.age}${(d.perf !== undefined && d.perf !== null) ? `, rating ${d.perf}` : ""}, ${money(d.salary)}/yr — costs ${money(d.salary / 3 / roundsPerSeason(room.career))}/race)</span>${hapHtml(d)}${actHtml(d)} <button class="secondary" data-release-academy="${d.id}">Release</button></div>`
   ).join("") : `<p class="note">No academy drivers yet — add a free-agent or F2 driver aged 25 or under from the Driver Market (🎓 Academy button).</p>`;
@@ -4965,7 +4978,7 @@ function renderTabs(){
   // The list is compact (dense rows, buttons side by side) and
   // signing is two steps: tap a seat, then pick 1–4 contract years.
   // v0.4: a third target — Test & Reserve (max 2 per team, paid in
-  // full, +30% research each). Any team may also POACH another
+  // full, +25% research each). Any team may also POACH another
   // team's driver (main or T&R) by paying that driver's break fee —
   // the poaching section lists them with their team. In the winter
   // break the same buttons make APPROACHES instead (v0.9.5 item 6:
@@ -5104,7 +5117,7 @@ function renderTabs(){
     meetingReqHtml +
     `<p class="note">${isWB
       ? "Winter break: approaches cost $0.50M for the first, doubling each time; re-signing your own expired drivers is free. Submit from the winter-break card, then hit NEXT."
-      : `Signing is free. Breaking an occupied seat's contract costs (rounds left \u00d7 salary \u00f7 ${roundsNow}) + $3.0M; an empty seat is free. Pick 1\u20134 contract years. T&R: paid in full, +30% research each, exponential fine beyond the first 2. Academy (age \u226425): 1/3 salary. Poaching costs the driver's break fee (academy junior: half their salary term + $1.0M).`}</p>` +
+      : `Signing is free. Breaking an occupied seat's contract costs (rounds left \u00d7 salary \u00f7 ${roundsNow}) + $3.0M; an empty seat is free. Pick 1\u20134 contract years. T&R: paid in full, +25% research each, exponential fine beyond the first 2. Academy (age \u226425): 1/3 salary. Poaching costs the driver's break fee (academy junior: half their salary term + $1.0M).`}</p>` +
     // v0.4.2: the T&R fine warning, as one line above the table
     // (not in every row — the rows must stay compact): what signing
     // one more T&R driver would cost this team per race.
@@ -5591,6 +5604,25 @@ $("btn-save").onclick = () => send({type:"save_career", name: $("save-name").val
 $("btn-note-add").onclick = () => { const v = $("note-text").value; if(!v.trim()){ showErr("game-err", "Write something first."); return; } send({type:"save_note", text: v}); };
 $("btn-cheats-back").onclick = () => { cheatsOpen = false; renderAll(); const nb = document.querySelector('[data-tab="notes"]'); if(nb) nb.click(); };
 $("btn-leave").onclick = () => { sessionStorage.removeItem("f1code"); sessionStorage.removeItem("f1player"); location.href = "/"; };
+/* v1.0.3: the Standings tab does not work during the winter
+   break — greyed out and not clickable (the lineups are still
+   being decided; it comes back at the Round 1 dashboard showing
+   the official new-season lineups). If the player is sitting on
+   it when the break starts, they are moved to Research. Called
+   from renderAll on every broadcast. */
+function syncStandingsTab(){
+  const btn = document.querySelector('[data-tab="standings"]');
+  if(!btn) return;
+  const inBreak = !!(room && room.career
+    && room.career.phase === "winter_break");
+  btn.disabled = inBreak;
+  btn.title = inBreak
+    ? "Standings return at Round 1 with the new-season lineups" : "";
+  if(inBreak && btn.classList.contains("sel")){
+    const rb = document.querySelector('[data-tab="research"]');
+    if(rb) rb.click();
+  }
+}
 document.querySelectorAll(".tab-group button").forEach(b => b.onclick = () => {
   document.querySelectorAll(".tab-group button").forEach(x => x.classList.remove("sel"));
   b.classList.add("sel");
