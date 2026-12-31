@@ -14,7 +14,7 @@ SEASON_LENGTH_MAX = 24
 SEASON_LENGTH_DEFAULT = 18   # v1.0.2: career-setup default (was 16)
 REG_CHANGE_YEAR = 2026
 REG_INTERVALS = 4
-MAX_SEASONS = 30
+MAX_SEASONS = 80   # v1.0.3: was 30 — 242 custom names sustain 80 seasons
 POINTS_DIST = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
 
 # v0 decision: reg-change targets. The original Main.py had the reg-change call
@@ -78,7 +78,7 @@ def reg_change(grid_avg, target, perf, research, rng=None):
 REG_ADAPT_COST_PER_POINT = 0.5   # $M per point of car perf adapted
 REG_OPENS_ROUND = 7               # reg research opens at round 7
 WINTER_BREAK_ROUNDS = 3           # v0.4: winter break is 3 offer rounds
-TR_RESEARCH_BONUS = 0.30          # v1.0.2: +30% research per T&R driver (was +25%; driver contribution +20%)
+TR_RESEARCH_BONUS = 0.25          # v1.0.3: +25% research per T&R driver (reverted from v1.0.2 +30%; Develop driver contribution keeps +20%)
 SWAP_FEE = 0.25                  # v1.0.2: $M fee for a main<->T&R swap
 
 # v0.4.2: no hard cap on T&R or academy size — an exponential fine

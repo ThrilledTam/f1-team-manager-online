@@ -321,7 +321,7 @@ def new_career_dict(name, host_nickname, chart_on=True):
         "name": name,
         "host": host_nickname,
         "year": 2026,
-        "season_index": 0,         # 0-based; 2026 is season 0, max 30 seasons
+        "season_index": 0,         # 0-based; 2026 is season 0, max 80 seasons
         "round": 1,                # 1..12 within the season
         "phase": "round",          # round | qual_results | race_results |
                                    # winter_break | finished

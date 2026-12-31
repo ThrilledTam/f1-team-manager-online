@@ -14,7 +14,10 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-SAVE_VERSION = 27  # v1.0.2: EPSCI removed (prize money only);
+SAVE_VERSION = 28  # v1.0.3: custom-names list grows to 242;
+# migration appends any listed queued/pool names missing from an
+# older career (never duplicating a name already present), so old
+# careers gain the new drivers and the 80-season max. v1.0.2: EPSCI removed (prize money only);
 # FIA announcements (default empty), bot drop memory on teams
 # (bot_dropped, default empty), standings frozen-frame team on
 # drivers (standings_team_id, backfilled from current/last team),
@@ -796,6 +799,25 @@ def migrate_save(doc):
     # for. Racing Point joins the stored pool via the pool-growth
     # step above (STORED_TEAMS_2026 now carries it). Idempotent:
     # setdefault / only-when-absent throughout.
+    # v1.0.3 (save v28): append any custom queued/pool names from
+    # the current list that this career does not have yet (entered,
+    # retired or still waiting — matched by name, so a name already
+    # in the career is never duplicated). Appended drivers wait in
+    # the pool in list order, behind everyone already waiting, and
+    # enter through the normal F2 refill. Idempotent: a second
+    # migration finds every name present and appends nothing. This
+    # is what lets pre-v1.0.3 careers run to the 80-season max.
+    try:
+        from .data import GRID_2026 as _GRID_2026
+        from .models import make_driver as _make_driver
+        _present = {d.get("name") for d in doc.get("drivers") or []}
+        for _entry in list(_GRID_2026["queued"]) + list(_GRID_2026["pool"]):
+            if _entry["name"] not in _present:
+                doc.setdefault("drivers", []).append(
+                    _make_driver(_entry, status="pool"))
+                _present.add(_entry["name"])
+    except Exception:
+        pass
     doc.setdefault("fia_announcements", [])
     for team in (doc.get("teams") or []) + (doc.get("stored_teams") or []):
         team.setdefault("bot_dropped", {})

@@ -1,7 +1,7 @@
 """Core career logic — clean rebuild of Main.py's ideas, no globals, no input().
 
 Sources (verified against ~/workspace/f1-manager/Main.py, Race.py, Rules.py):
-- 2026 grid, 12 rounds/season, 30 seasons, points top 10.
+- 2026 grid, 12 rounds/season, 80 seasons, points top 10.
 - Turn flow is SIMULTANEOUS in v0 (task spec): every human acts at once and
   the race runs when all humans have advanced. This replaces Main.py's
   standings-order pass-and-play loop.
@@ -400,7 +400,7 @@ def driver_initials(name):
 def build_new_career(name, host_nickname, chart_on=True, season_length=18,
                      career_type="stock", voting_on=True):
     """A fresh 2026 career: 11 teams, 22 F1 drivers, 33 free agents, 22 F2,
-    5 queued rookies, 201 pool rookies (all from GRID_2026).
+    5 queued rookies, 237 pool rookies (all from GRID_2026).
 
     v0.3: the season opens in the real 2025 finishing order — the
     driver standings tie-breaker (prev_driver_order) is the 2025
@@ -605,7 +605,7 @@ def team_drivers(career, team):
 def team_tr_drivers(career, team):
     """v0.4: a team's Test & Reserve drivers — status 'tr', affiliated
     with this team. They do not race and never appear in the F1
-    standings, but they are paid their full salary and add +30% each
+    standings, but they are paid their full salary and add +25% each
     to research gained. v0.4.2: there is NO hard cap any more — a
     team with more than 2 T&R drivers pays an exponential fine per
     race instead (see tr_fine_per_race). v0.7.1: this includes an
@@ -673,9 +673,9 @@ def extra_charges_per_race(career, team):
 
 
 def research_multiplier(career, team):
-    """v0.4: each T&R driver adds +30% to research gained from an
-    investment (v1.0.2: was +25% — driver contribution +20%) —
-    1 T&R -> x1.30, 2 T&R -> x1.60. Applies to the
+    """v0.4: each T&R driver adds +25% to research gained from an
+    investment (v1.0.3: reverted from v1.0.2's +30%) —
+    1 T&R -> x1.25, 2 T&R -> x1.50. Applies to the
     Performance / Reliability research pools (car-parts research);
     regulation research is a separate pool and is not boosted."""
     return 1.0 + TR_RESEARCH_BONUS * len(active_tr_drivers(career, team))
@@ -1992,7 +1992,7 @@ def do_research(career, team_id, priority, amount):
         return False, "Priority must be Performance or Reliability."
     # From Main.py: Performance adds PerfRes and -(invest/3) ReliRes;
     # Reliability adds ReliRes and -(invest/5) PerfRes.
-    # v0.4: each T&R driver adds +30% to the research POOL gained
+    # v0.4: each T&R driver adds +25% to the research POOL gained
     # (x1.30 with one T&R driver, x1.60 with two). The cross-penalty
     # is not boosted — it is a cost of the investment, not a gain.
     mult = research_multiplier(career, team)
@@ -2609,7 +2609,7 @@ def sign_tr_driver(career, team_id, driver_id, contract_years=2):
     tr_fine_per_race). The fine is shown in the market before
     signing. T&R drivers are paid their FULL salary (salary/12
     after each race) even though they do not race, and each adds
-    +30% to research gained. During the winter break, T&R signings
+    +25% to research gained. During the winter break, T&R signings
     go through the offer system instead."""
     team = get_team(career, team_id)
     if not team:
@@ -6506,7 +6506,7 @@ def assistant_suggestions(career, team):
         add(65, "rd",
             f"Develop Parts ($1M) — you have {banked:.2f} banked "
             f"research to convert into car pace.")
-    # Test & Reserve — each one adds +30% research.
+    # Test & Reserve — each one adds +25% research.
     if not team_tr_drivers(career, team):
         young = _filter_rehire_blocked(career, team, [
             d for d in career["drivers"]
@@ -6517,11 +6517,11 @@ def assistant_suggestions(career, team):
         if pick is not None:
             add(60, "tr",
                 f"Sign {pick['name']} as a Test & Reserve driver — "
-                f"each T&R driver adds +30% research.")
+                f"each T&R driver adds +25% research.")
         else:
             add(60, "tr",
                 "Sign a young Test & Reserve driver — each T&R "
-                "driver adds +30% research.")
+                "driver adds +25% research.")
     # Fines — paying them every race is money out the door.
     charges = extra_charges_per_race(career, team)
     if charges["academy_fine"] > 0:
@@ -6723,7 +6723,7 @@ def ai_act(career, team, rng=None):
                             contract_years=ai_contract_years(best))
     # v0.4 bot parity: optional T&R signing, preferring young, cheap
     # talent — one T&R driver, signed early in the season, for the
-    # +30% research bonus. Only when the team can comfortably afford
+    # +25% research bonus. Only when the team can comfortably afford
     # it (salaries + a buffer), and only once per season. v0.7.3:
     # the pick is probability-weighted by reputation (see
     # _rep_weighted_pick) — bots prefer the high-rep / top-of-F2
@@ -10517,6 +10517,19 @@ def start_next_season(career, rng=None):
     career["wb_meeting_paid"] = {}
     career["wb_last_results"] = []
     set_circuit_for_round(career)
+    # v1.0.3: the winter break is done — the Standings tab (greyed
+    # out during the break) now shows the official new-season
+    # lineups: every main-seat driver takes their new team's
+    # colours from the Round 1 dashboard, before anyone has raced.
+    # This is the one exception to the frozen frame; from here,
+    # mid-season moves recolour only once the driver races for the
+    # new team (race end, above).
+    for _team in career["teams"]:
+        for _slot in ("driver1_id", "driver2_id"):
+            _drv = get_driver(career, _team.get(_slot)) \
+                if _team.get(_slot) else None
+            if _drv is not None:
+                _drv["standings_team_id"] = _team["id"]
     # v0.7.1: the new season's round 1 opens — roll illness for it
     # (no driver carries an illness across the rollover: end_of_season
     # restored every ill driver first).
