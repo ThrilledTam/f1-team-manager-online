@@ -68,16 +68,16 @@ def test_research_gross_and_net():
     c = career()
     rb, _ = parent_junior(c)
     rb["money"] = 50.0
-    # 2 fit T&R at Red Bull -> x1.60 multiplier (v1.0.2)
+    # 2 fit T&R at Red Bull -> x1.50 multiplier (v1.0.3)
     ok, _ = game.do_research(c, rb["id"], "perf", 4.0)
     assert ok
     assert rb["perf_res_gross"] == 4.0
-    assert rb["perf_res"] == 6.4  # net includes T&R multiplier
+    assert rb["perf_res"] == 6.0  # net includes T&R multiplier
     ok, _ = game.do_research(c, rb["id"], "reliability", 1.5)
     assert ok
     assert rb["reli_res_gross"] == 1.5
     # cross-subtraction moved the net pools, gross untouched
-    assert rb["perf_res"] < 6.4
+    assert rb["perf_res"] < 6.0
     assert rb["perf_res_gross"] == 4.0
 
 
@@ -392,14 +392,14 @@ def test_notices_latest_five():
 
 # --- migration + S4 ---------------------------------------------------------------
 def test_save_version_and_s4_migration():
-    assert SAVE_VERSION == 27
+    assert SAVE_VERSION == 28
     path = (Path(__file__).parent.parent / "saves"
             / "matthew-max-wugynr-s4-round2.json")
     raw = path.read_bytes()
     before = hashlib.md5(raw).hexdigest()
     doc = json.loads(raw)
     migrated = migrate_save(doc)
-    assert migrated["version"] == 27
+    assert migrated["version"] == 28
     assert migrated["year"] == 2029 and migrated["round"] == 2
     assert migrated["career_type"] == "modified"
     assert migrated["voting_on"] is True

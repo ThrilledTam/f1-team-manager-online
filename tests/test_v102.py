@@ -189,8 +189,8 @@ def test_v102_client_items():
     assert "data-media-expand" in HTML
     assert "mediaExpanded" in HTML
     assert "teamCardBackground" in HTML
-    assert "start = t.sup_stage === 2 ? 50 : 80" in HTML
-    assert '${sc} 90%' in HTML
+    assert "start = t.sup_stage === 2 ? 50 : 70" in HTML  # v1.0.3
+    assert '${sc} 95%' in HTML  # v1.0.3
     assert 'PODIUM_MAX_ALPHA = "35"' in HTML
     assert "${tint} 35%" in HTML
     # Market fluff trimmed.
@@ -209,7 +209,7 @@ def test_v102_dev_boost():
            + 0.02 * (wins / (wins + 10.0))
            + 0.02 * max(0.0, min(1.0, (ham["perf"] - 70.0) / 30.0)))
     assert abs(game.driver_dev_contrib(ham) - 1.2 * old) < 1e-12
-    assert rules_mod.TR_RESEARCH_BONUS == 0.30
+    assert rules_mod.TR_RESEARCH_BONUS == 0.25  # v1.0.3 revert
     t = team(c, "Racing Bulls")  # no T&R at start
     assert game.research_multiplier(c, t) == 1.0
 
@@ -261,13 +261,13 @@ def test_v102_racing_point_and_names():
         "Matthew Taylor", "Nicholas Buccella", "Aiden Foster",
         "Liam Harris", "Max Turner"]
     pool = GRID_2026["pool"]
-    assert len(pool) == 201
+    assert len(pool) == 237  # v1.0.3 list
     assert pool[0]["name"] == "Diego Martinez"
-    assert pool[-1]["name"] == "Hunter Vail"
-    assert sum(1 for d in pool if d.get("gender") == "F") == 18
+    assert pool[-1]["name"] == "Kellan Viremont"  # v1.0.3
+    assert sum(1 for d in pool if d.get("gender") == "F") == 20  # v1.0.3
     female = [d for d in c["drivers"]
               if d["status"] == "pool" and d["gender"] == "F"]
-    assert len(female) == 18
+    assert len(female) == 20  # v1.0.3
 
 
 # 15. Grid-edit contract row nit ---------------------------------------------
@@ -279,12 +279,12 @@ def test_v102_grid_seat_change_refresh():
 # Save v27 + S4 migration ----------------------------------------------------
 
 def test_v102_save_v27_and_s4():
-    assert SAVE_VERSION == 27
+    assert SAVE_VERSION == 28  # v1.0.3
     path = (Path(__file__).parent.parent / "saves"
             / "matthew-max-wugynr-s4-round2.json")
     raw = path.read_bytes()
     doc = migrate_save(json.loads(raw))
-    assert doc["version"] == 27
+    assert doc["version"] == 28  # v1.0.3
     assert doc["fia_announcements"] == []
     assert all("bot_dropped" in t for t in doc["teams"])
     assert all("standings_team_id" in d for d in doc["drivers"])
@@ -292,6 +292,6 @@ def test_v102_save_v27_and_s4():
                for t in doc["stored_teams"])
     # Idempotent + file untouched.
     doc2 = migrate_save(copy.deepcopy(doc))
-    assert doc2["version"] == 27
+    assert doc2["version"] == 28  # v1.0.3
     assert hashlib.md5(path.read_bytes()).hexdigest() == \
         hashlib.md5(raw).hexdigest()
