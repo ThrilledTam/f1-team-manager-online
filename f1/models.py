@@ -130,7 +130,16 @@ def make_driver(data, status="free", team_id=None):
         # v0.7.3: gender ("M" / "F") — a small indicator next to the
         # driver's name everywhere in the UI. The five real female
         # drivers are in FEMALE_DRIVERS above; everyone else is "M".
-        "gender": "F" if data["name"] in FEMALE_DRIVERS else "M",
+        # v1.0.2: Matthew's custom-names list marks some generated
+        # drivers female in the data itself ("gender": "F").
+        "gender": data.get("gender")
+                  or ("F" if data["name"] in FEMALE_DRIVERS else "M"),
+        # v1.0.2: the team whose colours the driver carries in the
+        # standings — a frozen frame as of the end of the last race
+        # they actually raced in. Signing elsewhere (even as T&R)
+        # does not recolour them until they race for the new team;
+        # a teamless driver keeps their last racing team's colours.
+        "standings_team_id": team_id if status == "f1" else None,
         # v0.7.5: the cheats-menu 'Retire at season end' toggle
         # (only settable while the master is on).
         "retire_at_season_end": False,
@@ -381,6 +390,12 @@ def new_career_dict(name, host_nickname, chart_on=True):
         "driver_meeting_requests": [],
         "driver_meeting_cooldowns": {},
         "media_rumours": [],
+        # v1.0.2: FIA Announcements — [{round, label, text, kind}]
+        # for the current season (calendar vote result, sickness /
+        # injury, reg adaptation opening, championship clinched,
+        # team joining/leaving). Cleared at the season rollover;
+        # winter-break announcements carry label "Winter break".
+        "fia_announcements": [],
         "driver_messages": [],
         "team_notices": [],
         "last_season": None,

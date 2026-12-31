@@ -8,8 +8,9 @@ Sources (verified against ~/workspace/f1-manager/Main.py, Race.py, Rules.py):
 - Money flows per round: salaries (salary/12 per driver), race prize money
   (1.95 - 0.025*pos per driver, Race.py), per-race gains EPRG (Main.py
   Finances estimates, applied for real in v0), research/develop spending.
-- Season end: champion, prize money (12 for 1st, 11 - 0.65*pos otherwise),
-  post-season injection EPSCI, retirements, DSUS ageing, salary recalc,
+- Season end: champion, prize money (12 for 1st, 11 - 0.65*pos otherwise;
+  v1.0.2: the ONLY post-season injection — EPSCI removed), retirements,
+  DSUS ageing, salary recalc,
   contracts decrement, expired contracts become free agents, F2 champion
   promoted, reg change, winter break to refill empty seats.
 """
@@ -37,7 +38,7 @@ from .rules import (
     DRIVER_REP_SEASON_RATE, ILLNESS_CHANCE, ILLNESS_MAX_ROUNDS,
     ILLNESS_MIN_ROUNDS, PERF_MAX, REG_ADAPT_COST_PER_POINT, REG_OPENS_ROUND,
     REG_MAJOR_TARGET, REG_MINOR_TARGET, TR_FINE_FREE_COUNT,
-    TR_RESEARCH_BONUS, WINTER_BREAK_ROUNDS, add_perf_gain, add_rel_gain,
+    SWAP_FEE, TR_RESEARCH_BONUS, WINTER_BREAK_ROUNDS, add_perf_gain, add_rel_gain,
     approach_marginal_cost, approach_total_cost, calendar_vote_options,
     extra_driver_fine, finance_estimates, grow_rating, is_retiring,
     reg_change, reg_change_v2, reg_opens_round_for, reg_reliability_loss,
@@ -396,10 +397,10 @@ def driver_initials(name):
 # Construction
 # ---------------------------------------------------------------------------
 
-def build_new_career(name, host_nickname, chart_on=True, season_length=12,
+def build_new_career(name, host_nickname, chart_on=True, season_length=18,
                      career_type="stock", voting_on=True):
     """A fresh 2026 career: 11 teams, 22 F1 drivers, 33 free agents, 22 F2,
-    5 queued rookies, 68 pool rookies (all from GRID_2026).
+    5 queued rookies, 201 pool rookies (all from GRID_2026).
 
     v0.3: the season opens in the real 2025 finishing order — the
     driver standings tie-breaker (prev_driver_order) is the 2025
@@ -408,12 +409,12 @@ def build_new_career(name, host_nickname, chart_on=True, season_length=12,
     The champion history is pre-filled with the real 2000–2025 table.
 
     v0.9.5: season_length (12-24) is the first season's round count
-    (career setup chooses it; the setup default is 16)."""
+    (career setup chooses it; the setup default is 18 since v1.0.2)."""
     career = new_career_dict(name, host_nickname, chart_on)
     try:
         career["season_length"] = max(12, min(24, int(season_length)))
     except (TypeError, ValueError):
-        career["season_length"] = 12
+        career["season_length"] = 18
     # v1.0.0 item 4: lobby career setup (type / year / voting).
     career["career_type"] = career_type if career_type in (
         "stock", "modified", "custom") else "stock"
@@ -604,7 +605,7 @@ def team_drivers(career, team):
 def team_tr_drivers(career, team):
     """v0.4: a team's Test & Reserve drivers — status 'tr', affiliated
     with this team. They do not race and never appear in the F1
-    standings, but they are paid their full salary and add +25% each
+    standings, but they are paid their full salary and add +30% each
     to research gained. v0.4.2: there is NO hard cap any more — a
     team with more than 2 T&R drivers pays an exponential fine per
     race instead (see tr_fine_per_race). v0.7.1: this includes an
@@ -672,8 +673,9 @@ def extra_charges_per_race(career, team):
 
 
 def research_multiplier(career, team):
-    """v0.4: each T&R driver adds +25% to research gained from an
-    investment — 1 T&R -> x1.25, 2 T&R -> x1.50. Applies to the
+    """v0.4: each T&R driver adds +30% to research gained from an
+    investment (v1.0.2: was +25% — driver contribution +20%) —
+    1 T&R -> x1.30, 2 T&R -> x1.60. Applies to the
     Performance / Reliability research pools (car-parts research);
     regulation research is a separate pool and is not boosted."""
     return 1.0 + TR_RESEARCH_BONUS * len(active_tr_drivers(career, team))
@@ -685,7 +687,9 @@ def driver_dev_contrib(driver):
     won, and the higher their rating, the bigger the contribution:
         0.02 + 0.02*(starts/(starts+100)) + 0.02*(wins/(wins+10))
              + 0.02*clamp((perf-70)/30, 0, 1)
-    Range [0.02, 0.08]. Hamilton (~0.065) > Leclerc (~0.052);
+    Range [0.024, 0.096] (v1.0.2: the whole contribution is
+    x1.2 — driver contribution to development +20%).
+    Hamilton (~0.078) > Leclerc (~0.062);
     Norris (~0.052) > Piastri (~0.046); Gasly (~0.044) > Aron
     (~0.029). This is THE single helper for the contribution — the
     develop path (do_develop, bot R&D) and the display path
@@ -696,7 +700,7 @@ def driver_dev_contrib(driver):
     wins = driver.get("gp_wins", 0) or 0
     perf = driver.get("perf") or 0
     perf_term = max(0.0, min(1.0, (perf - 70.0) / 30.0))
-    return (0.02
+    return 1.2 * (0.02
             + 0.02 * (starts / (starts + 100.0))
             + 0.02 * (wins / (wins + 10.0))
             + 0.02 * perf_term)
@@ -1050,7 +1054,7 @@ def custom_team_presets():
 
 
 def build_custom_career(name, host_nickname, chart_on=True,
-                        season_length=16, voting_on=True):
+                        season_length=18, voting_on=True):
     """v1.0.0 item 4: a clean-slate Custom career — the full 2026
     driver pool with nobody assigned, and every real team (the 11
     grid teams + the stored pool) available to build the grid
@@ -1394,6 +1398,8 @@ def team_joins_grid(career, stored, is_ai, owner_player_id, rng=None):
     career["stored_teams"].remove(stored)
     career["teams"].append(stored)
     log_transfer(career, f"{stored['name']} joins the grid")
+    add_announcement(career, f"{stored['name']} joins the grid.",
+                     kind="grid")
     add_media_entry(career,
                     f"{stored['name']} are joining the grid for the "
                     f"{career.get('year')} season.",
@@ -1529,6 +1535,8 @@ def team_leaves_grid(career, team, rng=None, reason="bot"):
         career["wb_ready"].remove(team["id"])
     (career.get("wb_offers") or {}).pop(team["id"], None)
     log_transfer(career, f"{team['name']} leaves the sport")
+    add_announcement(career, f"{team['name']} leaves the sport.",
+                     kind="grid")
     add_media_entry(career,
                     f"{team['name']} are leaving the sport at the end "
                     f"of the {career.get('year')} season.",
@@ -1984,8 +1992,8 @@ def do_research(career, team_id, priority, amount):
         return False, "Priority must be Performance or Reliability."
     # From Main.py: Performance adds PerfRes and -(invest/3) ReliRes;
     # Reliability adds ReliRes and -(invest/5) PerfRes.
-    # v0.4: each T&R driver adds +25% to the research POOL gained
-    # (x1.25 with one T&R driver, x1.50 with two). The cross-penalty
+    # v0.4: each T&R driver adds +30% to the research POOL gained
+    # (x1.30 with one T&R driver, x1.60 with two). The cross-penalty
     # is not boosted — it is a cost of the investment, not a gain.
     mult = research_multiplier(career, team)
     if priority == "perf":
@@ -2113,6 +2121,13 @@ def init_reg_state(career):
         # reg_research is NOT reset here — it is already 0 for a team
         # that has never researched, and any pool built up before
         # regs opened (bots only) is kept.
+    # v1.0.2: regulation adaptation opening is an FIA Announcement.
+    add_announcement(
+        career,
+        f"Regulation adaptation is now open for the "
+        f"{career.get('next_reg_year')} "
+        f"{career.get('next_reg_kind') or 'Minor'} regulation change.",
+        kind="reg_open")
 
 
 def reg_view(career, team):
@@ -2538,6 +2553,10 @@ def sign_driver(career, team_id, driver_id, seat, contract_years=2):
             f"(poached by {team['name']})")
     team["money"] -= cost
     if current:
+        # v1.0.2: a bot breaking a driver's contract to sign a
+        # replacement is a drop — remember it (no rehire loop).
+        if team.get("is_ai") or not team.get("owner_player_id"):
+            record_bot_drop(career, team, current)
         _release_driver(career, current, team)
         current["status"] = "free"
         log_transfer(career, 
@@ -2590,7 +2609,7 @@ def sign_tr_driver(career, team_id, driver_id, contract_years=2):
     tr_fine_per_race). The fine is shown in the market before
     signing. T&R drivers are paid their FULL salary (salary/12
     after each race) even though they do not race, and each adds
-    +25% to research gained. During the winter break, T&R signings
+    +30% to research gained. During the winter break, T&R signings
     go through the offer system instead."""
     team = get_team(career, team_id)
     if not team:
@@ -3279,6 +3298,26 @@ def add_media_entry(career, text, kind="rumour"):
                     "year": career.get("year"), "round": career.get("round")})
     if len(entries) > 40:
         del entries[:len(entries) - 40]
+
+
+def add_announcement(career, text, kind="news"):
+    """v1.0.2: append one FIA Announcement for the current round
+    (the dashboard's FIA section: current round on the left with a
+    red "!", the previous 6 on the right, View All for the season).
+    Kinds: calendar vote result, sickness/injury, reg adaptation
+    opening, championship clinched, team joining/leaving. NOT
+    retirements or secret-meeting leaks (those stay in Media).
+    Winter-break announcements are labelled "Winter break" and
+    belong to the season about to start (the list clears at the
+    season rollover in end_of_season)."""
+    entries = career.setdefault("fia_announcements", [])
+    if career.get("phase") == "winter_break":
+        rnd, label = 0, "Winter break"
+    else:
+        rnd = career.get("round") or 1
+        label = f"Round {rnd}"
+    entries.append({"round": rnd, "label": label, "text": text,
+                    "kind": kind, "year": career.get("year")})
 
 
 TEAM_NOTICES_KEPT = 5  # v1.0.0 item 5: latest 5 notices per team
@@ -5153,8 +5192,12 @@ def release_driver(career, team_id, driver_id):
 
 
 def swap_main_tr(career, team_id, seat, tr_driver_id):
-    """v0.4: swap a main driver with a T&R driver — free, instant,
-    between races (not during a race weekend). The two simply swap
+    """v0.4: swap a main driver with a T&R driver — instant,
+    between races (not during a race weekend; winter break too).
+    v1.0.2: a swap costs a $0.25M fee (SWAP_FEE), charged to the
+    team — bots pay it too. Like other charges it may take the
+    team negative (interest then applies); it never blocks. The
+    two simply swap
     roles: the main driver becomes T&R (keeping their contract and
     championship points), the T&R driver takes the main seat.
     Points rule (same as v0.2.1): the outgoing main driver's
@@ -5247,16 +5290,21 @@ def swap_main_tr(career, team_id, seat, tr_driver_id):
         if ill:
             ill["ill_sub_id"] = tr["id"]
     _recompute_team_points(career, team)
-    log_transfer(career, 
-        f"{tr['name']} swapped with {main['name']} at {team['name']}")
+    # v1.0.2: the $0.25M swap fee.
+    team["money"] = round(float(team["money"]) - SWAP_FEE, 2)
+    log_transfer(career,
+        f"{tr['name']} swapped with {main['name']} at {team['name']} "
+        f"(${SWAP_FEE:.2f}M swap fee)")
     if tr.get("f2_tr"):
         # An illness stand-in still racing F2: they hold the seat
         # only while the ill driver is out.
         return True, (f"{tr['name']} swapped with {main['name']} ✓ "
                       f"({tr['name']} is standing in for Seat {seat}, "
-                      f"{main['name']} is Test & Reserve)")
+                      f"{main['name']} is Test & Reserve; "
+                      f"${SWAP_FEE:.2f}M swap fee)")
     return True, (f"{tr['name']} swapped with {main['name']} ✓ "
-                  f"({tr['name']} is now Seat {seat}, {main['name']} is Test & Reserve)")
+                  f"({tr['name']} is now Seat {seat}, {main['name']} is "
+                  f"Test & Reserve; ${SWAP_FEE:.2f}M swap fee)")
 
 
 def promote_tr_to_main(career, team_id, tr_driver_id, seat):
@@ -5561,11 +5609,18 @@ def promote_junior_driver(career, parent_team_id, junior_driver_id,
     _recompute_team_points(career, parent)
     _recompute_team_points(career, junior)
     target_label = f"Seat {seat}" if kind == "seat" else "Test & Reserve"
+    # v1.0.2: a main<->T&R swap (junior T&R up, parent main down)
+    # costs the $0.25M swap fee, paid by the parent team.
+    swap_fee = SWAP_FEE if (swap is not None
+                            and junior_slot[0] == "tr") else 0.0
+    if swap_fee:
+        parent["money"] = round(float(parent["money"]) - swap_fee, 2)
     if swap is not None:
-        log_transfer(career, 
+        log_transfer(career,
             f"{d['name']} swapped with {swap['name']} — "
             f"{d['name']} to {parent['name']} ({target_label}), "
-            f"{swap['name']} to {junior['name']}")
+            f"{swap['name']} to {junior['name']}"
+            + (f" (${swap_fee:.2f}M swap fee)" if swap_fee else ""))
         return True, (f"{d['name']} swapped with {swap['name']} ✓ "
                       f"({d['name']} is now {target_label} at "
                       f"{parent['name']})")
@@ -5672,6 +5727,8 @@ def force_junior_lineup(career, parent_team_id, driver_id, target,
         if junior[slot_key]:
             dropped = get_driver(career, junior[slot_key])
     break_fee = break_fee_for_driver(career, dropped) if dropped else 0.0
+    # (No v1.0.2 swap fee here: a displaced occupant is dropped
+    # to free agency with break cost paid, not swapped.)
     total_bill = round(JUNIOR_FORCE_BRIBE + break_fee, 2)
     if float(parent.get("money") or 0.0) < total_bill:
         return False, (f"This forced move costs ${total_bill:.2f}M "
@@ -5945,12 +6002,19 @@ def junior_lineup_action(career, parent_team_id, driver_id, target_team,
     elif occupant is not None and mode == "replace":
         dropped = occupant
     break_fee = break_fee_for_driver(career, dropped) if dropped else 0.0
-    total_bill = round(JUNIOR_FORCE_BRIBE + break_fee, 2)
+    # v1.0.2: a forced main<->T&R swap also costs the $0.25M swap
+    # fee, paid by the parent on top of the force fee.
+    swap_fee = SWAP_FEE if (mode == "swap" and source_slot is not None
+                            and {source_slot[0], target_kind}
+                            == {"seat", "tr"}) else 0.0
+    total_bill = round(JUNIOR_FORCE_BRIBE + break_fee + swap_fee, 2)
     if float(parent.get("money") or 0.0) < total_bill:
         return False, (f"This forced move costs ${total_bill:.2f}M "
                        f"(${JUNIOR_FORCE_BRIBE:.2f}M force fee"
                        + (f" + ${break_fee:.2f}M contract break cost "
                           f"for {dropped['name']}" if dropped else "")
+                       + (f" + ${swap_fee:.2f}M swap fee"
+                          if swap_fee else "")
                        + f") — {parent['name']} only has "
                        f"${float(parent.get('money') or 0.0):.2f}M.")
     parent["money"] = round(float(parent["money"]) - total_bill, 2)
@@ -5959,7 +6023,9 @@ def junior_lineup_action(career, parent_team_id, driver_id, target_team,
                 f"force fee to {junior['name']}"
                 + (f" + ${break_fee:.2f}M break cost for "
                    f"{dropped['name']}, paid by {parent['name']}"
-                   if dropped else "") + ")")
+                   if dropped else "")
+                + (f" + ${swap_fee:.2f}M swap fee, paid by "
+                   f"{parent['name']}" if swap_fee else "") + ")")
 
     if target_kind == "release":
         _release_to_free(career, d, junior)
@@ -6440,21 +6506,22 @@ def assistant_suggestions(career, team):
         add(65, "rd",
             f"Develop Parts ($1M) — you have {banked:.2f} banked "
             f"research to convert into car pace.")
-    # Test & Reserve — each one adds +25% research.
+    # Test & Reserve — each one adds +30% research.
     if not team_tr_drivers(career, team):
-        young = [d for d in career["drivers"]
-                 if d["status"] in ("free", "f2") and d["age"] <= 25
-                 and not (d.get("academy_team_id")
-                          and d["academy_team_id"] != team["id"])]
+        young = _filter_rehire_blocked(career, team, [
+            d for d in career["drivers"]
+            if d["status"] in ("free", "f2") and d["age"] <= 25
+            and not (d.get("academy_team_id")
+                     and d["academy_team_id"] != team["id"])])
         pick = _rep_weighted_pick(young, rng=random) if young else None
         if pick is not None:
             add(60, "tr",
                 f"Sign {pick['name']} as a Test & Reserve driver — "
-                f"each T&R driver adds +25% research.")
+                f"each T&R driver adds +30% research.")
         else:
             add(60, "tr",
                 "Sign a young Test & Reserve driver — each T&R "
-                "driver adds +25% research.")
+                "driver adds +30% research.")
     # Fines — paying them every race is money out the door.
     charges = extra_charges_per_race(career, team)
     if charges["academy_fine"] > 0:
@@ -6634,10 +6701,11 @@ def ai_act(career, team, rng=None):
                 # _wanted_pick). v0.7.3: the WANTED pool for a main
                 # seat is free agents only mid-season, like the
                 # best-available pick above.
-                pool = [d for d in career["drivers"]
-                        if d["status"] == "free"
-                        and not (d.get("academy_team_id")
-                                 and d["academy_team_id"] != team["id"])]
+                pool = _filter_rehire_blocked(career, team, [
+                    d for d in career["drivers"]
+                    if d["status"] == "free"
+                    and not (d.get("academy_team_id")
+                             and d["academy_team_id"] != team["id"])])
                 wanted = _wanted_pick(career, team, pool)
                 if wanted is not None:
                     best = wanted
@@ -6655,7 +6723,7 @@ def ai_act(career, team, rng=None):
                             contract_years=ai_contract_years(best))
     # v0.4 bot parity: optional T&R signing, preferring young, cheap
     # talent — one T&R driver, signed early in the season, for the
-    # +25% research bonus. Only when the team can comfortably afford
+    # +30% research bonus. Only when the team can comfortably afford
     # it (salaries + a buffer), and only once per season. v0.7.3:
     # the pick is probability-weighted by reputation (see
     # _rep_weighted_pick) — bots prefer the high-rep / top-of-F2
@@ -6781,6 +6849,45 @@ def ai_act(career, team, rng=None):
     # reg budget through the season).
 
 
+def record_bot_drop(career, team, driver):
+    """v1.0.2: a bot team remembers a driver it dropped for poor
+    performance — {driver_id: {rep, year}} on the team (persisted,
+    server-only). The memory stops the drop/rehire loop that
+    drained backmarker budgets: see bot_rehire_blocked."""
+    if not team or not driver:
+        return
+    team.setdefault("bot_dropped", {})[driver["id"]] = {
+        "rep": float(driver.get("rep") or 0.0),
+        "year": career.get("year"),
+    }
+
+
+def bot_rehire_blocked(career, team, driver):
+    """v1.0.2: may this bot team NOT rehire this driver? Blocked
+    for the rest of the season they were dropped and the next
+    season, UNLESS the driver's rep is now higher than when they
+    were dropped (they have earned another look). Callers apply
+    the "little/no other options" escape: when every candidate is
+    blocked, the blocked ones become eligible again."""
+    rec = (team.get("bot_dropped") or {}).get(driver["id"]) if team else None
+    if not rec:
+        return False
+    year = career.get("year") or 0
+    if year > (rec.get("year") or 0) + 1:
+        return False
+    return float(driver.get("rep") or 0.0) <= float(rec.get("rep") or 0.0)
+
+
+def _filter_rehire_blocked(career, team, candidates):
+    """Drop rehire-blocked drivers from a bot's candidate list —
+    unless that would leave nobody (little/no other options)."""
+    if not candidates or not team:
+        return candidates
+    kept = [d for d in candidates
+            if not bot_rehire_blocked(career, team, d)]
+    return kept or candidates
+
+
 def _rep_weighted_pick(candidates, rng=None):
     """v0.7.3: pick one candidate probability-weighted by hidden
     reputation — high-rep drivers are favoured, but a lower-rep
@@ -6809,6 +6916,11 @@ def _best_available_driver(career, statuses=("free", "f2"), team_id=None):
              if d["status"] in statuses
              and not (team_id and d.get("academy_team_id")
                       and d["academy_team_id"] != team_id)]
+    # v1.0.2: a bot does not rehire a driver it dropped (see
+    # bot_rehire_blocked) while other options exist.
+    if team_id:
+        cands = _filter_rehire_blocked(
+            career, get_team(career, team_id), cands)
     if not cands:
         return None
     cands.sort(key=lambda d: (-d["rep"], d["salary"], d["name"]))
@@ -6894,6 +7006,7 @@ def bot_post_race(career, rng=None):
             if fee > team["money"]:
                 continue  # cannot afford the break fee: do not release
             team["money"] -= fee
+            record_bot_drop(career, team, bad_tr)
             _release_driver(career, bad_tr, team)
             bad_tr["status"] = "free"
             _recompute_team_points(career, team)
@@ -6915,6 +7028,7 @@ def bot_post_race(career, rng=None):
             continue  # cannot afford the break fee: do not drop
         slot = "driver1_id" if seat == 1 else "driver2_id"
         team["money"] -= fee
+        record_bot_drop(career, team, d)
         _release_driver(career, d, team)
         d["status"] = "free"
         team[slot] = None
@@ -7151,11 +7265,12 @@ def bot_market_replacement(career, team, rng):
         # poach when an elite is sitting elsewhere. Poaching stays
         # uncommon — the meeting, the fees and the buffer all gate
         # it, and the chance roll is the same struggle pressure.
-        free = [x for x in career["drivers"]
-                if x["status"] == "free" and not x.get("ill_until_round")
-                and not (x.get("academy_team_id")
-                         and x["academy_team_id"] != team["id"])
-                and _clearly_better(career, x, d)]
+        free = _filter_rehire_blocked(career, team, [
+            x for x in career["drivers"]
+            if x["status"] == "free" and not x.get("ill_until_round")
+            and not (x.get("academy_team_id")
+                     and x["academy_team_id"] != team["id"])
+            and _clearly_better(career, x, d)])
         poachable = [x for x in career["drivers"]
                      if x["status"] in ("f1", "tr")
                      and x.get("team_id") and x["team_id"] != team["id"]
@@ -7581,6 +7696,8 @@ def roll_illness(career, rng=None):
             elif not placed:
                 note += " — no substitute available, the seat is empty"
             log_transfer(career, note)
+            # v1.0.2: sickness/injury is an FIA Announcement.
+            add_announcement(career, note + ".", kind="illness")
             newly.append(d)
     return newly
 
@@ -7637,17 +7754,28 @@ def restore_ill_driver(career, ill):
         ill["team_points"] = 0
         ill["last_team_id"] = None
         _recompute_team_points(career, team)
-        log_transfer(career, 
+        log_transfer(career,
             f"{ill['name']} is back from {label} at {team['name']}")
+        if career.get("phase") == "round":
+            add_announcement(
+                career,
+                f"{ill['name']} is back from {label} at {team['name']}.",
+                kind="illness")
     elif team:
         # No seat free — the returning driver joins Test & Reserve.
         ill["status"] = "tr"
         if sub:
             sub["ill_sub_for"] = None
             sub["ill_sub_from"] = None
-        log_transfer(career, 
+        log_transfer(career,
             f"{ill['name']} is back from {label} — no race seat free "
             f"at {team['name']}, so they join Test & Reserve")
+        if career.get("phase") == "round":
+            add_announcement(
+                career,
+                f"{ill['name']} is back from {label} — no race seat "
+                f"free at {team['name']}, so they join Test & Reserve.",
+                kind="illness")
     ill["ill_until_round"] = None
     ill["ill_label"] = None
     ill["ill_seat"] = None
@@ -7858,15 +7986,18 @@ def host_skip_results(career, player_id, is_host, rng=None):
 # ---------------------------------------------------------------------------
 
 def bot_calendar_vote(career, team, rng):
-    """A bot's calendar vote: drawn toward a 16-round season with
-    RNG influence. Each option's weight falls off with its distance
-    from 16; the bot picks by weight."""
+    """A bot's calendar vote: drawn toward an 18-round season with
+    RNG influence (v1.0.2: was 16; the attraction is shrunk so the
+    vote is 30% more random — the falloff scale widens 3.0 -> 3.9,
+    i.e. the pull toward 18 is divided by 1.3). Each option's
+    weight falls off with its distance from 18; the bot picks by
+    weight."""
     n = season_length(career)
     options = calendar_vote_options(n)
     weights = []
     for delta in options:
         length = n + delta
-        weights.append(2.718281828 ** (-abs(length - 16) / 3.0))
+        weights.append(2.718281828 ** (-abs(length - 18) / 3.9))
     total = sum(weights)
     roll = rng.random() * total
     acc = 0.0
@@ -8013,6 +8144,14 @@ def resolve_calendar_vote(career):
                     f"Calendar poll result: the {career['year'] + 1} season "
                     f"will run {n + result_delta} rounds ({tally}).",
                     kind="news")
+    # v1.0.2: the result is an FIA Announcement (the old Calendar
+    # vote dashboard section is gone; voting controls live in the
+    # FIA section while the poll is open).
+    add_announcement(
+        career,
+        f"Calendar vote result: the {career['year'] + 1} season will "
+        f"run {n + result_delta} rounds ({tally}).",
+        kind="calendar_vote")
 
 
 def tick_relation_cooldowns(career):
@@ -8125,6 +8264,11 @@ def run_race_weekend(career, rng=None):
         for i, (d, t) in enumerate(qual)]
     race_entries, dnf_entries = race_mod.simulate_race(career, laps=gp["laps"], rng=rng)
     race_mod.apply_race_results(career, race_entries, points_dist, dnf_entries)
+    # v1.0.2: standings frozen frame — every driver who raced
+    # (finishers and DNFs) now carries this team's colours in the
+    # standings until they race for another team.
+    for _d, _t in list(race_entries) + list(dnf_entries):
+        _d["standings_team_id"] = _t["id"]
     # v0.7.0: a race win lifts the winning team's hidden reputation
     # (+0.3) — the paddock notices winners, and it is the only
     # in-race rep movement (the season-end updates happen in
@@ -8274,6 +8418,21 @@ def run_race_weekend(career, rng=None):
     # stored on the career so the clients can celebrate after the
     # race-results NEXT vote, and stripped before any save.
     career["celebration"] = detect_championship_clinch(career)
+    # v1.0.2: a championship clinch is an FIA Announcement.
+    _cel = career["celebration"]
+    if _cel:
+        if _cel.get("driver"):
+            add_announcement(
+                career,
+                f"{_cel['driver']['name']} has clinched the "
+                f"{career['year']} Drivers' Championship.",
+                kind="championship")
+        if _cel.get("team"):
+            add_announcement(
+                career,
+                f"{_cel['team']['name']} has clinched the "
+                f"{career['year']} Constructors' Championship.",
+                kind="championship")
     career["phase"] = "qual_results"
     career["results_stage"] = "qual"
     career["results_vote"] = []
@@ -8377,7 +8536,7 @@ def detect_championship_clinch(career):
 # ---------------------------------------------------------------------------
 
 def end_of_season(career, rng=None):
-    """Champion, prize money, EPSCI, retirements, ageing, contracts, F2
+    """Champion, prize money, retirements, ageing, contracts, F2
     promotion. Leaves the career in winter_break — the 3-round offer
     flow (feature 6) — so humans AND bots fill empty seats one round
     at a time; nobody signs instantly at season end any more.
@@ -8570,13 +8729,16 @@ def end_of_season(career, rng=None):
             if not was_f2_tr else
             f"{f2_champ['name']} won F2 and leaves the feeder series "
             f"(stays Test & Reserve)")
-    # Prize money (Main.py): 1st $12M, others 11 - 0.65*pos. Plus EPSCI.
+    # Prize money (Main.py): 1st $12M, others 11 - 0.65*pos.
+    # v1.0.2: prize money is the ONLY post-season cash injection —
+    # EPSCI (the old local-version system prize money replaced) is
+    # removed; both paying for the constructors' finish was a
+    # double payment.
     # v0.9.3 (2): the formula lives in rules.prize_money_for_pos —
     # the Standings tab's Projected Prize column reads the same
     # numbers, so the projection matches what is paid here.
     for pos, team in enumerate(standings, start=1):
         team["money"] += rules_mod.prize_money_for_pos(pos)
-        team["money"] += finance_estimates(pos)["epsci"]
     # Retirements (F1 drivers, then T&R drivers, then free agents).
     # v0.7.2: the chance now weighs the whole situation —
     # performance, car, reputation and the team's trajectory — and
@@ -8893,6 +9055,10 @@ def end_of_season(career, rng=None):
         career["phase"] = "finished"
     else:
         career["phase"] = "winter_break"
+        # v1.0.2: FIA Announcements are per-season — the finished
+        # season's list clears here, so winter-break announcements
+        # (team joining/leaving) belong to the season about to start.
+        career["fia_announcements"] = []
         start_winter_break_round(career, rng=rng)
 
 
@@ -9383,12 +9549,14 @@ def bot_winter_offers(career, team, rng=None):
             if team["money"] - fee < MARKET_MIN_BUFFER:
                 continue
             if rng.random() < 0.5:
+                record_bot_drop(career, team, inc)
                 release_driver(career, team["id"], inc["id"])
                 break
-    pool = [d for d in career["drivers"]
-            if d["status"] in ("free", "f2")
-            and not (d.get("academy_team_id")
-                     and d["academy_team_id"] != team["id"])]
+    pool = _filter_rehire_blocked(career, team, [
+        d for d in career["drivers"]
+        if d["status"] in ("free", "f2")
+        and not (d.get("academy_team_id")
+                 and d["academy_team_id"] != team["id"])])
     pool.sort(key=lambda d: (-d["rep"], d["salary"], d["name"]))
     # A junior team prefers a WANTED driver (cash bounty): rank
     # wanted drivers first, then by reputation.
@@ -10206,7 +10374,10 @@ def autofill_winter_break(career, rng=None):
                 trs.sort(key=lambda x: (-x["rep"], x["name"]))
                 promote_tr_to_main(career, team["id"], trs[0]["id"], seat)
                 continue
-            free = [d for d in career["drivers"] if d["status"] == "free"]
+            # v1.0.2: even the auto-fill avoids rehire-blocked
+            # drivers while anyone else is available.
+            free = _filter_rehire_blocked(career, team, [
+                d for d in career["drivers"] if d["status"] == "free"])
             if not free:
                 continue
             free.sort(key=lambda d: (d["rep"], d["salary"], d["name"]))
@@ -10509,15 +10680,17 @@ def finances_view(career, team):
     return {
         "money": round(team["money"], 2),
         "constructor_pos": pos,
-        "epsci": est["epsci"],
+        # v1.0.2: projected end-of-season prize money at the
+        # current position (the only post-season injection).
+        "prize_projected": round(rules_mod.prize_money_for_pos(pos), 2),
         "eprg": est["eprg"],
         "net_per_race": net_per_race,
         # v0.9.0 (1/3/18): the per-race charges, itemised for the
         # Finances table — the assistant cost and the debt interest
         # are per-race charges alongside the T&R fine and the academy
         # costs (see losses, above). gains is the per-race income
-        # (EPRG); the post-season injection (EPSCI) is its own line
-        # in the table, not a per-race gain.
+        # (EPRG); the yearly prize money is its own line above the
+        # table (prize_projected), not a per-race gain.
         "gains": [{"label": "Per-race gains (EPRG)", "amount": est["eprg"]}],
         "losses": losses,
         "assistant_cost_per_race": assistant,
@@ -10626,6 +10799,7 @@ def cheat_state(career):
             "points": race_mod.f1_tally(d)["points"],
             "age": d.get("age"),
             "rating": d.get("perf"),
+            "rep": d.get("rep"),
             "min_rating": lo, "max_rating": hi,
             # v0.7.5: the retirement toggle for the driver pop-up.
             "retire_at_season_end": bool(d.get("retire_at_season_end", False)),
@@ -10711,6 +10885,7 @@ def _cheat_extra_rows(career, standing_ids):
             "points": race_mod.f1_tally(d)["points"],
             "age": d.get("age"),
             "rating": d.get("perf"),
+            "rep": d.get("rep"),
             "min_rating": lo, "max_rating": hi,
             "retire_at_season_end": bool(d.get("retire_at_season_end", False)),
         }
@@ -10811,6 +10986,27 @@ def cheat_set_rating(career, driver_id, rating):
     note = ("" if new == val else
             f" (clamped to the age-{d.get('age')} range {lo}–{hi})")
     return True, f"{d['name']}'s rating is now {new}{note} ✓"
+
+
+def cheat_set_rep(career, driver_id, rep):
+    """v1.0.2: set a driver's reputation (d["rep"]) from the
+    cheats-menu driver pop-up, clamped to [1.0, 5.0]. Same
+    editable classes as cheat_set_rating; no log entry. Rep stays
+    hidden from all normal UI — only the cheats menu sees it."""
+    d = get_driver(career, driver_id)
+    if not d:
+        return False, "No such driver."
+    if not _cheat_editable(career, driver_id):
+        return False, (f"{d['name']} cannot be edited from the cheats "
+                       f"menu — only listed drivers can be edited.")
+    try:
+        val = float(rep)
+    except (TypeError, ValueError):
+        return False, "Reputation must be a number."
+    new = max(1.0, min(5.0, val))
+    d["rep"] = round(new, 2)
+    note = "" if new == val else " (clamped to 1.0–5.0)"
+    return True, f"{d['name']}'s reputation is now {new:.2f}{note} ✓"
 
 
 def _coerce_bool(value):
@@ -11128,6 +11324,8 @@ def public_state(career, chart_on, viewer_team_id=None):
         # v0.9.0: the assistant's paid-round key and the last-race
         # debt interest are private bookkeeping (the Finances tab
         # shows the interest via finances_view, in my_team_public).
+        # v1.0.2: bot drop memory is bot bookkeeping — never shown.
+        team.pop("bot_dropped", None)
         team.pop("assistant_paid_key", None)
         team.pop("debt_interest_last_race", None)
     # v0.4: replacement / signing costs for the viewer's team,

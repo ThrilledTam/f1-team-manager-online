@@ -11,7 +11,7 @@ SEASON_LENGTH = 12
 # length; each career carries its own season_length.
 SEASON_LENGTH_MIN = 12
 SEASON_LENGTH_MAX = 24
-SEASON_LENGTH_DEFAULT = 16   # career-setup default if untouched
+SEASON_LENGTH_DEFAULT = 18   # v1.0.2: career-setup default (was 16)
 REG_CHANGE_YEAR = 2026
 REG_INTERVALS = 4
 MAX_SEASONS = 30
@@ -78,7 +78,8 @@ def reg_change(grid_avg, target, perf, research, rng=None):
 REG_ADAPT_COST_PER_POINT = 0.5   # $M per point of car perf adapted
 REG_OPENS_ROUND = 7               # reg research opens at round 7
 WINTER_BREAK_ROUNDS = 3           # v0.4: winter break is 3 offer rounds
-TR_RESEARCH_BONUS = 0.25          # v0.4: +25% research per T&R driver
+TR_RESEARCH_BONUS = 0.30          # v1.0.2: +30% research per T&R driver (was +25%; driver contribution +20%)
+SWAP_FEE = 0.25                  # v1.0.2: $M fee for a main<->T&R swap
 
 # v0.4.2: no hard cap on T&R or academy size — an exponential fine
 # instead, charged per race. The first TR_FINE_FREE_COUNT T&R
@@ -431,7 +432,9 @@ def team_rep_factor(team_pos):
 def prize_money_for_pos(constructor_pos):
     """End-of-season prize money for a constructors' finishing
     position (Main.py): 1st $12M, others 11 - 0.65 x pos. Paid in
-    end_of_season alongside the EPSCI. v0.9.3 (2): the single
+    end_of_season — v1.0.2: this is the ONLY post-season cash
+    injection (EPSCI, the old local-version system it replaced,
+    is removed). v0.9.3 (2): the single
     source for the formula — the Standings tab's Projected Prize
     column reads the same numbers (public_state's prize_by_pos),
     so the projection can never drift from what is paid."""
@@ -441,16 +444,14 @@ def prize_money_for_pos(constructor_pos):
 def finance_estimates(constructor_pos):
     """From Main.py Finances screen (displayed as estimates there).
 
-    EPSCI: post-season cash injection. EPRG: estimated per-race gains.
-    In v0 these are applied for real (see game.py): EPRG is paid after each
-    race, EPSCI at the end of the season.
+    EPRG: estimated per-race gains, paid after each race.
+    v1.0.2: EPSCI (the old local-version post-season injection)
+    is REMOVED — prize money (prize_money_for_pos) replaced it
+    and is the only post-season payment.
     """
-    epsci = 9.0 - (0.50 * constructor_pos)
-    if constructor_pos == 1:
-        epsci += 1.50
     eprg = (1.75 - (0.025 * (constructor_pos * 2))) + \
         (1.75 - (0.025 * ((constructor_pos * 2) - 1)))
-    return {"epsci": round(epsci, 2), "eprg": round(eprg, 2)}
+    return {"eprg": round(eprg, 2)}
 
 
 # ---------------------------------------------------------------------------

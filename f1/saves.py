@@ -14,7 +14,12 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-SAVE_VERSION = 26  # v1.0.1: team colours reverted to pre-v1.0.0
+SAVE_VERSION = 27  # v1.0.2: EPSCI removed (prize money only);
+# FIA announcements (default empty), bot drop memory on teams
+# (bot_dropped, default empty), standings frozen-frame team on
+# drivers (standings_team_id, backfilled from current/last team),
+# Racing Point joins the stored pool. v1.0.1: team colours
+# reverted to pre-v1.0.0
 # (except Ford / Hispano-Suiza / Bugatti, which keep the v1.0.0
 # colours); old saves without career_type are Stock only when the
 # untouched 2026 grid proves it, else Modified. v1.0.0: bot traits
@@ -784,6 +789,21 @@ def migrate_save(doc):
         doc["career_type"] = "stock" if _stock else "modified"
     doc.setdefault("career_year", 2026)
     doc.setdefault("voting_on", True)
+    # v1.0.2 (save v27): FIA announcements start empty on an old
+    # save; every team gains an empty bot drop memory; every
+    # driver gains the standings frozen-frame team, backfilled
+    # from the team they race for now (main seat) or last raced
+    # for. Racing Point joins the stored pool via the pool-growth
+    # step above (STORED_TEAMS_2026 now carries it). Idempotent:
+    # setdefault / only-when-absent throughout.
+    doc.setdefault("fia_announcements", [])
+    for team in (doc.get("teams") or []) + (doc.get("stored_teams") or []):
+        team.setdefault("bot_dropped", {})
+    for d in doc.get("drivers") or []:
+        if "standings_team_id" not in d:
+            d["standings_team_id"] = (
+                d.get("team_id") if d.get("status") == "f1"
+                else d.get("last_team_id"))
     # v0.7.2: a document that has been through every migration step
     # above IS at the current format, so it reports the current
     # version — an old save loaded through load_save used to keep
