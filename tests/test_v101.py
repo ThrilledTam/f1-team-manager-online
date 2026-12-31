@@ -102,7 +102,7 @@ def test_colour_migration_revert_rules():
     custom["colour"] = "#B5651D"
     doc["stored_teams"].append(custom)
     migrated = migrate_save(doc)
-    assert migrated["version"] == 26
+    assert migrated["version"] == 27
     assert team(migrated, "Red Bull")["colour"] == "#145984"
     assert team(migrated, "Jaguar")["colour"] == "#00503F"
     assert team(migrated, "Ford")["colour"] == "#0057FF"
@@ -150,13 +150,13 @@ def test_old_save_career_type_detection():
 
 
 def test_s4_migration_v26():
-    assert SAVE_VERSION == 26
+    assert SAVE_VERSION == 27
     path = (Path(__file__).parent.parent / "saves"
             / "matthew-max-wugynr-s4-round2.json")
     before = hashlib.md5(path.read_bytes()).hexdigest()
     assert before == "16ff4b9a266ea49f9d5fb7e7cafa600d"
     migrated = migrate_save(json.loads(path.read_bytes()))
-    assert migrated["version"] == 26
+    assert migrated["version"] == 27
     assert migrated["year"] == 2029 and migrated["round"] == 2
     assert migrated["career_type"] == "modified"
     assert team(migrated, "Ford")["colour"] == "#0057FF"
@@ -239,7 +239,7 @@ def test_custom_presets_carry_colour_and_stats():
     # exposed to the client only while building a Custom grid
     cc = game.build_custom_career("T", "M")
     state = game.public_state(cc, True)
-    assert len(state["custom_presets"]) == 30
+    assert len(state["custom_presets"]) == 31  # v1.0.2: + Racing Point
     stock_state = game.public_state(career(), True)
     assert "custom_presets" not in stock_state
     assert "customPresetFor" in HTML
